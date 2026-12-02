@@ -147,6 +147,9 @@ release (`v2.1.0`, `v2.1.1`, ...) via GitHub Actions. The new version is added t
 `VERSION.txt`, the patch number is counted up automatically. Changes that only touch
 documentation (`*.md`, `screenshots/`, `LICENSE`) do not create a release.
 
+If you delete a release on GitHub, its entry is removed from `manifest.json`
+automatically with the next release (entries whose download no longer exists are dropped).
+
 ## Test builds (trying a change before it is released)
 
 Every pull request is built as a **test build**. Test builds do not appear on the
