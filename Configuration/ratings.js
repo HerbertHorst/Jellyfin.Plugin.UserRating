@@ -1577,8 +1577,9 @@
     }
 
     function setEntryPointsActive(active) {
+        // Jellyfin colors the button of the current section with its primary color
         document.querySelectorAll('[data-ratings-nav="toolbar"]').forEach(btn => {
-            btn.className = btn.className.replace(active ? /Inherit/g : /Primary/g, active ? 'Primary' : 'Inherit');
+            btn.style.color = active ? 'var(--mui-palette-primary-main, #00a4dc)' : '';
         });
         document.querySelectorAll('[data-ratings-nav="drawer"]').forEach(link => {
             link.classList.toggle('Mui-selected', active);
