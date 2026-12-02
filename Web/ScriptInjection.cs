@@ -11,7 +11,13 @@ namespace Jellyfin.Plugin.UserRatings.Web
         // Relative URL: index.html is served from ".../web/", so this resolves to
         // ".../web/ConfigurationPage?name=ratings.js" and also works when Jellyfin
         // runs behind a reverse proxy with a base URL (e.g. "/jellyfin").
-        public const string ScriptElement = "<script plugin=\"UserRatings\" defer src=\"ConfigurationPage?name=ratings.js\"></script>";
+        //
+        // The plugin version is appended ("&amp;v=2.1.0.0" in the HTML) so that browsers and apps fetch
+        // the new script after a plugin update instead of reusing a cached copy.
+        public static readonly string ScriptElement =
+            "<script plugin=\"UserRatings\" defer src=\"ConfigurationPage?name=ratings.js&amp;v="
+            + (typeof(ScriptInjection).Assembly.GetName().Version?.ToString() ?? "0")
+            + "\"></script>";
 
         private static readonly Regex ExistingScriptRegex = new Regex(
             "<script plugin=\"UserRatings\".*?</script>",

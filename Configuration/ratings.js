@@ -53,7 +53,7 @@
 
     // Bump on every change to the web script, so the browser console shows
     // which script version is actually running.
-    const SCRIPT_REVISION = '2.0.1';
+    const SCRIPT_REVISION = '2.1.0';
     console.log(`[UserRatings] Loading plugin... (script ${SCRIPT_REVISION})`);
     window.__userRatingsScriptRevision = SCRIPT_REVISION;
 
@@ -271,6 +271,159 @@
             font-size: 0.95em;
             color: #e0e0e0;
             line-height: 1.4;
+        }
+
+        /* ---------- Ratings overview page ---------- */
+        .ur-overview {
+            padding-top: 1.5em;
+        }
+        .ur-overview-bar {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 0.8em 1.5em;
+            margin-bottom: 1.2em;
+        }
+        .ur-overview-bar-bottom {
+            margin-top: 1em;
+            margin-bottom: 0;
+        }
+        .ur-overview-bar-right {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 0.8em 1.5em;
+        }
+        .ur-filter {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.5em;
+        }
+        .ur-chip,
+        .ur-page-button,
+        .ur-select {
+            font: inherit;
+            color: inherit;
+            background: rgba(128, 128, 128, 0.22);
+            border: 1px solid transparent;
+            margin: 0;
+            cursor: pointer;
+            transition: background-color 0.15s ease;
+        }
+        .ur-chip {
+            border-radius: 999px;
+            padding: 0.45em 1.1em;
+            white-space: nowrap;
+        }
+        .ur-chip:hover,
+        .ur-page-button:hover:not(:disabled),
+        .ur-select:hover {
+            background: rgba(128, 128, 128, 0.4);
+        }
+        .ur-chip:focus-visible,
+        .ur-page-button:focus-visible,
+        .ur-select:focus-visible {
+            outline: 2px solid var(--mui-palette-primary-main, #00a4dc);
+            outline-offset: 2px;
+        }
+        .ur-chip.ur-chip-active,
+        .ur-chip.ur-chip-active:hover {
+            background: var(--mui-palette-primary-main, #00a4dc);
+            color: #fff;
+        }
+        .ur-chip-count {
+            margin-left: 0.5em;
+            font-size: 0.85em;
+            opacity: 0.75;
+        }
+        .ur-sort {
+            display: inline-flex;
+            align-items: center;
+            gap: 0.6em;
+            white-space: nowrap;
+        }
+        .ur-sort-label {
+            opacity: 0.75;
+        }
+        .ur-select {
+            border-radius: 4px;
+            padding: 0.45em 0.7em;
+        }
+        .ur-select option {
+            background: #202020;
+            color: #fff;
+        }
+        .ur-paging {
+            display: flex;
+            align-items: center;
+            gap: 0.4em;
+            white-space: nowrap;
+        }
+        .ur-paging:empty {
+            display: none;
+        }
+        .ur-paging-text {
+            opacity: 0.75;
+            margin-right: 0.4em;
+        }
+        .ur-page-button {
+            border-radius: 4px;
+            width: 2.2em;
+            height: 2.2em;
+            padding: 0;
+            font-size: 1.1em;
+            line-height: 1;
+        }
+        .ur-page-button:disabled {
+            opacity: 0.35;
+            cursor: default;
+        }
+        .ur-overview-message {
+            width: 100%;
+            padding: 4em 2em;
+            text-align: center;
+            font-size: 1.2em;
+            opacity: 0.6;
+        }
+        .ur-overview-message-star {
+            font-size: 3.3em;
+            margin-bottom: 0.15em;
+            opacity: 0.5;
+        }
+        .ur-overview-error {
+            margin: 2em;
+            padding: 1.5em 2em;
+            background: rgba(229, 57, 53, 0.2);
+            border: 1px solid rgba(229, 57, 53, 0.5);
+            border-radius: 8px;
+            color: #ff6b6b;
+        }
+
+        /* Average rating badge in the corner of an overview card */
+        .ur-card-badge {
+            position: absolute;
+            top: 0.225em;
+            right: 0.225em;
+            z-index: 1;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.3em;
+            padding: 0.4em 0.7em;
+            border-radius: 4px;
+            background: rgba(0, 0, 0, 0.85);
+            color: #fff;
+        }
+        .ur-card-badge-star {
+            color: #ffd700;
+            font-size: 1.1em;
+        }
+        .ur-card-badge-score {
+            font-weight: 600;
+        }
+        .ur-card-badge-count {
+            opacity: 0.7;
+            font-size: 0.85em;
         }
 
         /* Overview cards: "who rated what" panel shown while hovering a card */
@@ -1090,335 +1243,313 @@
         setTimeout(injectRatingsUI, 300);
     });
 
-    // Render the ratings overview (recently rated + all rated items) into a container
-    async function displayRatingsList(targetContainer) {
-        const ratingsTabContent = targetContainer;
+    // ------------------------------------------------------------------
+    // Ratings overview page: ONE grid with every rated item, plus a type
+    // filter and sorting. The cards use the same classes as Jellyfin's
+    // library grid (and no size overrides), so they are exactly as big.
+    // ------------------------------------------------------------------
+    const OVERVIEW_PAGE_SIZE = 100; // Jellyfin's default library page size
+    const OVERVIEW_PREFS_KEY = 'userRatings.overview';
+    const OVERVIEW_FILTERS = [
+        { id: 'all', label: 'All', emptyText: 'No rated items yet', matches: () => true },
+        { id: 'movies', label: 'Movies', emptyText: 'No rated movies yet', matches: type => type === 'Movie' },
+        { id: 'shows', label: 'Shows', emptyText: 'No rated shows yet', matches: type => type === 'Series' },
+        { id: 'episodes', label: 'Episodes', emptyText: 'No rated episodes yet', matches: type => type === 'Episode' }
+    ];
 
-        // Show loading
-        ratingsTabContent.innerHTML = '<div style="padding: 3em 2em; text-align: center; color: rgba(255,255,255,0.6);">Loading ratings...</div>';
+    const compareTitle = (a, b) => a.sortTitle.localeCompare(b.sortTitle, undefined, { numeric: true, sensitivity: 'base' });
+    // Every sort falls back to the title, so the order is always well defined
+    const OVERVIEW_SORTS = [
+        { id: 'recent', label: 'Recently Rated', compare: (a, b) => (b.lastRatedTs - a.lastRatedTs) || compareTitle(a, b) },
+        { id: 'title-asc', label: 'Title: A-Z', compare: compareTitle },
+        { id: 'title-desc', label: 'Title: Z-A', compare: (a, b) => compareTitle(b, a) },
+        { id: 'oldest', label: 'Oldest Rated', compare: (a, b) => (a.lastRatedTs - b.lastRatedTs) || compareTitle(a, b) },
+        { id: 'rating-desc', label: 'Rating: High to Low', compare: (a, b) => (b.averageRating - a.averageRating) || compareTitle(a, b) },
+        { id: 'rating-asc', label: 'Rating: Low to High', compare: (a, b) => (a.averageRating - b.averageRating) || compareTitle(a, b) },
+        { id: 'count-desc', label: 'Most Ratings', compare: (a, b) => (b.totalRatings - a.totalRatings) || compareTitle(a, b) },
+        { id: 'count-asc', label: 'Least Ratings', compare: (a, b) => (a.totalRatings - b.totalRatings) || compareTitle(a, b) }
+    ];
 
+    function normalizeId(id) {
+        // Jellyfin's own id format: 32 hex digits, no dashes
+        return String(id).replace(/-/g, '').toLowerCase();
+    }
+
+    function loadOverviewPrefs() {
+        let saved = {};
         try {
-            // Get all rated items
-            const ratingsData = await apiRequest('api/UserRatings/AllRatedItems');
-            const items = ratingsData.items || [];
-
-            // Use Jellyfin's own id format (32 hex digits, no dashes) everywhere
-            items.forEach(item => {
-                item.itemId = String(item.itemId).replace(/-/g, '').toLowerCase();
-            });
-
-            if (items.length === 0) {
-                ratingsTabContent.innerHTML = `
-                    <div style="padding: 4em 2em; text-align: center;">
-                        <div style="font-size: 4em; margin-bottom: 0.5em; opacity: 0.3;">★</div>
-                        <div style="font-size: 1.2em; color: rgba(255, 255, 255, 0.6);">No rated items yet</div>
-                    </div>
-                `;
-                return;
-            }
-
-            // Fetch item details from Jellyfin
-            const itemPromises = items.map(async (item) => {
-                try {
-                    const itemDetails = await ApiClient.getItem(ApiClient.getCurrentUserId(), item.itemId);
-                    return {
-                        ...item,
-                        details: itemDetails
-                    };
-                } catch (error) {
-                    console.error('[UserRatings] Error loading item details:', error);
-                    return null;
-                }
-            });
-
-            const itemsWithDetails = (await Promise.all(itemPromises)).filter(item => item !== null);
-
-            if (itemsWithDetails.length === 0) {
-                ratingsTabContent.innerHTML = `
-                    <div style="padding: 4em 2em; text-align: center;">
-                        <div style="font-size: 1.2em; color: rgba(255, 255, 255, 0.6);">Could not load item details</div>
-                    </div>
-                `;
-                return;
-            }
-
-            // lastRated is an ISO date string - convert it so it can be sorted numerically
-            itemsWithDetails.forEach(item => {
-                item.lastRatedTimestamp = item.lastRated ? Date.parse(item.lastRated) || 0 : 0;
-            });
-
-            // Get plugin configuration
-            let recentItemsLimit = 10;
-            try {
-                // Own endpoint: the regular plugin configuration API is admin-only
-                const pluginConfig = await apiRequest('api/UserRatings/Config');
-                recentItemsLimit = pluginConfig.recentlyRatedItemsCount || 10;
-            } catch (error) {
-                // Use default limit of 10
-            }
-
-            // Categorize items by type
-            const movies = itemsWithDetails.filter(item => item.details.Type === 'Movie');
-            const series = itemsWithDetails.filter(item => item.details.Type === 'Series');
-            const episodes = itemsWithDetails.filter(item => item.details.Type === 'Episode');
-
-            // Sort each category by most recently rated and limit to configured count
-            const sortByRecent = (a, b) => (b.lastRatedTimestamp || 0) - (a.lastRatedTimestamp || 0);
-            movies.sort(sortByRecent);
-            series.sort(sortByRecent);
-            episodes.sort(sortByRecent);
-            
-            // Slice to show only configured number of recent items
-            const recentMovies = movies.slice(0, recentItemsLimit);
-            const recentSeries = series.slice(0, recentItemsLimit);
-            const recentEpisodes = episodes.slice(0, recentItemsLimit);
-
-            // "Who rated what" panel for a card (shown on hover). One row per user:
-            // "★ 4  Anna", the star in that user's own color.
-            const MAX_HOVER_ROWS = 7;
-            const SAFE_COLOR = /^(hsl\(\d{1,3}, \d{1,3}%, \d{1,3}%\)|#[0-9a-fA-F]{3,8})$/;
-            const buildHoverPanel = (item) => {
-                const ratings = Array.isArray(item.ratings) ? item.ratings : [];
-                if (ratings.length === 0) {
-                    return ''; // older server without per-user ratings: no panel
-                }
-
-                const shown = ratings.length > MAX_HOVER_ROWS ? ratings.slice(0, MAX_HOVER_ROWS - 1) : ratings;
-                const rows = shown.map(r => {
-                    const color = SAFE_COLOR.test(r.color || '') ? r.color : '#ffd700';
-                    const score = Number.isFinite(Number(r.rating)) ? Number(r.rating) : '?';
-                    const name = escapeHtml(r.userName || 'Unknown');
-                    return `<div class="ur-card-hover-row">`
-                        + `<span class="ur-card-hover-score"><span class="ur-card-hover-star" style="color: ${color};">★</span>${score}</span>`
-                        + `<span class="ur-card-hover-user">${name}</span>`
-                        + `</div>`;
-                }).join('');
-                const more = ratings.length > shown.length
-                    ? `<div class="ur-card-hover-more">+${ratings.length - shown.length} more</div>`
-                    : '';
-
-                return `<div class="ur-card-hover" aria-hidden="true">${rows}${more}</div>`;
-            };
-
-            // Function to build the ratings grid HTML for a category
-            const buildCategoryGrid = (items) => items.map(item => {
-                const details = item.details;
-                
-                // For episodes, use the series thumbnail instead
-                const imageId = details.Type === 'Episode' && details.SeriesId ? details.SeriesId : item.itemId;
-                const imageUrl = ApiClient.getImageUrl(imageId, {
-                    type: 'Primary',
-                    maxHeight: 400,
-                    quality: 90
-                });
-
-                const title = escapeHtml(details.Name || 'Unknown');
-                const rating = item.averageRating.toFixed(1);
-                const count = item.totalRatings;
-                const serverId = ApiClient.serverId();
-
-                return `
-                    <div data-index="0" data-isfolder="${details.IsFolder ? 'true' : 'false'}" data-serverid="${serverId}" data-id="${item.itemId}" data-type="${details.Type}" data-mediatype="${details.MediaType || ''}" class="card portraitCard card-hoverable card-withuserdata" style="min-width: 150px; max-width: 250px;">
-                        <div class="cardBox cardBox-bottompadded">
-                            <div class="cardScalable">
-                                <div class="cardPadder cardPadder-portrait"></div>
-                                <a href="#/details?id=${item.itemId}&serverId=${serverId}" data-action="link" class="cardImageContainer cardContent itemAction" aria-label="${title}" style="background-image: url('${imageUrl}');"></a>
-                                <div class="cardIndicators cardIndicators-bottomright">
-                                    <div style="background: rgba(0,0,0,0.85); padding: 0.4em 0.7em; border-radius: 4px; display: inline-flex; align-items: center; gap: 0.3em;">
-                                        <span style="color: #ffd700; font-size: 1.1em;">★</span>
-                                        <span style="font-weight: 600;">${rating}</span>
-                                        <span style="opacity: 0.7; font-size: 0.85em;">(${count})</span>
-                                    </div>
-                                </div>
-                                ${buildHoverPanel(item)}
-                            </div>
-                            <div class="cardText cardTextCentered cardText-first">
-                                <bdi>
-                                    <a href="#/details?id=${item.itemId}&serverId=${serverId}" data-id="${item.itemId}" data-serverid="${serverId}" data-type="${details.Type}" data-action="link" class="itemAction textActionButton" title="${title}">${title}</a>
-                                </bdi>
-                            </div>
-                            <div class="cardText cardTextCentered">&nbsp;</div>
-                        </div>
-                    </div>
-                `;
-            }).join('');
-
-            // Build sections HTML matching native Jellyfin structure with explicit spacing
-            let sectionsHTML = '<div class="readOnlyContent" style="padding-top: 4em;">';
-            
-            if (recentMovies.length > 0) {
-                sectionsHTML += `
-                    <div class="verticalSection">
-                        <div class="sectionTitleContainer sectionTitleContainer-cards padded-left">
-                            <h2 class="sectionTitle sectionTitle-cards">Recently Rated Movies</h2>
-                        </div>
-                        <div is="emby-itemscontainer" class="itemsContainer padded-left padded-right vertical-wrap focuscontainer-x" data-margin="0.9%">
-                            ${buildCategoryGrid(recentMovies)}
-                        </div>
-                    </div>
-                `;
-            }
-            
-            if (recentSeries.length > 0) {
-                sectionsHTML += `
-                    <div class="verticalSection">
-                        <div class="sectionTitleContainer sectionTitleContainer-cards padded-left">
-                            <h2 class="sectionTitle sectionTitle-cards">Recently Rated Shows</h2>
-                        </div>
-                        <div is="emby-itemscontainer" class="itemsContainer padded-left padded-right vertical-wrap focuscontainer-x" data-margin="0.9%">
-                            ${buildCategoryGrid(recentSeries)}
-                        </div>
-                    </div>
-                `;
-            }
-            
-            if (recentEpisodes.length > 0) {
-                sectionsHTML += `
-                    <div class="verticalSection">
-                        <div class="sectionTitleContainer sectionTitleContainer-cards padded-left">
-                            <h2 class="sectionTitle sectionTitle-cards">Recently Rated Episodes</h2>
-                        </div>
-                        <div is="emby-itemscontainer" class="itemsContainer padded-left padded-right vertical-wrap focuscontainer-x" data-margin="0.9%">
-                            ${buildCategoryGrid(recentEpisodes)}
-                        </div>
-                    </div>
-                `;
-            }
-            
-            sectionsHTML += '</div>';
-            
-            // Add "All Rated Items" section with pagination and sorting
-            let currentPage = 1;
-            const itemsPerPage = 24;
-            let currentSort = 'rating-desc';
-            let allItems = [...itemsWithDetails];
-            
-            const renderAllItemsSection = (page, sortBy) => {
-                // Sort items
-                switch(sortBy) {
-                    case 'rating-desc':
-                        allItems.sort((a, b) => b.averageRating - a.averageRating);
-                        break;
-                    case 'rating-asc':
-                        allItems.sort((a, b) => a.averageRating - b.averageRating);
-                        break;
-                    case 'recent':
-                        allItems.sort((a, b) => (b.lastRatedTimestamp || 0) - (a.lastRatedTimestamp || 0));
-                        break;
-                    case 'oldest':
-                        allItems.sort((a, b) => (a.lastRatedTimestamp || 0) - (b.lastRatedTimestamp || 0));
-                        break;
-                    case 'title-asc':
-                        allItems.sort((a, b) => (a.details.Name || '').localeCompare(b.details.Name || ''));
-                        break;
-                    case 'title-desc':
-                        allItems.sort((a, b) => (b.details.Name || '').localeCompare(a.details.Name || ''));
-                        break;
-                    case 'count-desc':
-                        allItems.sort((a, b) => b.totalRatings - a.totalRatings);
-                        break;
-                    case 'count-asc':
-                        allItems.sort((a, b) => a.totalRatings - b.totalRatings);
-                        break;
-                }
-                
-                // Pagination
-                const startIndex = (page - 1) * itemsPerPage;
-                const endIndex = startIndex + itemsPerPage;
-                const paginatedItems = allItems.slice(startIndex, endIndex);
-                const totalPages = Math.ceil(allItems.length / itemsPerPage);
-                
-                const allItemsSection = document.querySelector('#allItemsSection');
-                if (!allItemsSection) return;
-                
-                const startItem = startIndex + 1;
-                const endItem = Math.min(endIndex, allItems.length);
-                
-                allItemsSection.innerHTML = `
-                    <div class="verticalSection">
-                        <div class="sectionTitleContainer sectionTitleContainer-cards padded-left">
-                            <h2 class="sectionTitle sectionTitle-cards">All Rated Items</h2>
-                        </div>
-                        <div class="flex align-items-center justify-content-center flex-wrap-wrap padded-top padded-left padded-right padded-bottom focuscontainer-x" style="gap: 1em;">
-                            <div class="paging">
-                                <div class="listPaging">
-                                    <span style="vertical-align:middle;">${startItem}-${endItem} of ${allItems.length}</span>
-                                    <div style="display:inline-block;">
-                                        <button is="paper-icon-button-light" id="prevPage" class="btnPreviousPage autoSize paper-icon-button-light" ${page === 1 ? 'disabled' : ''}>
-                                            <span class="material-icons arrow_back" aria-hidden="true"></span>
-                                        </button>
-                                        <button is="paper-icon-button-light" id="nextPage" class="btnNextPage autoSize paper-icon-button-light" ${page === totalPages ? 'disabled' : ''}>
-                                            <span class="material-icons arrow_forward" aria-hidden="true"></span>
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                            <select is="emby-select" id="sortSelect" class="emby-select-withcolor emby-select" style="width: auto;">
-                                <option value="rating-desc" ${sortBy === 'rating-desc' ? 'selected' : ''}>Rating: High to Low</option>
-                                <option value="rating-asc" ${sortBy === 'rating-asc' ? 'selected' : ''}>Rating: Low to High</option>
-                                <option value="title-asc" ${sortBy === 'title-asc' ? 'selected' : ''}>Title: A-Z</option>
-                                <option value="title-desc" ${sortBy === 'title-desc' ? 'selected' : ''}>Title: Z-A</option>
-                                <option value="recent" ${sortBy === 'recent' ? 'selected' : ''}>Recently Rated</option>
-                                <option value="oldest" ${sortBy === 'oldest' ? 'selected' : ''}>Oldest Rated</option>
-                                <option value="count-desc" ${sortBy === 'count-desc' ? 'selected' : ''}>Most Ratings</option>
-                                <option value="count-asc" ${sortBy === 'count-asc' ? 'selected' : ''}>Least Ratings</option>
-                            </select>
-                        </div>
-                        <div is="emby-itemscontainer" class="itemsContainer vertical-wrap padded-left padded-right">
-                            ${buildCategoryGrid(paginatedItems)}
-                        </div>
-                    </div>
-                `;
-                
-                // Add event listeners
-                const sortSelect = document.querySelector('#sortSelect');
-                if (sortSelect) {
-                    sortSelect.addEventListener('change', (e) => {
-                        currentSort = e.target.value;
-                        currentPage = 1;
-                        renderAllItemsSection(currentPage, currentSort);
-                    });
-                }
-                
-                const prevBtn = document.querySelector('#prevPage');
-                if (prevBtn && !prevBtn.disabled) {
-                    prevBtn.addEventListener('click', () => {
-                        currentPage--;
-                        renderAllItemsSection(currentPage, currentSort);
-                        allItemsSection.scrollIntoView({ behavior: 'smooth' });
-                    });
-                }
-                
-                const nextBtn = document.querySelector('#nextPage');
-                if (nextBtn && !nextBtn.disabled) {
-                    nextBtn.addEventListener('click', () => {
-                        currentPage++;
-                        renderAllItemsSection(currentPage, currentSort);
-                        allItemsSection.scrollIntoView({ behavior: 'smooth' });
-                    });
-                }
-            };
-            
-            sectionsHTML += '<div id="allItemsSection"></div></div>';
-            
-            // Display the categorized grid
-            ratingsTabContent.innerHTML = sectionsHTML;
-            ratingsTabContent.style.pointerEvents = 'auto'; // Ensure clicks work
-            
-            // Render the "All Items" section
-            renderAllItemsSection(currentPage, currentSort);
-            
-
+            saved = JSON.parse(window.localStorage.getItem(OVERVIEW_PREFS_KEY) || '{}') || {};
         } catch (error) {
-            console.error('[UserRatings] Error displaying ratings list:', error);
-            ratingsTabContent.innerHTML = `
-                <div style="padding: 2em; background: rgba(229, 57, 53, 0.2); border: 1px solid rgba(229, 57, 53, 0.5); border-radius: 8px; color: #ff6b6b; margin: 2em;">
-                    <strong>Error:</strong> ${escapeHtml(error.message)}
-                </div>
-            `;
+            saved = {};
+        }
+        return {
+            filter: OVERVIEW_FILTERS.some(f => f.id === saved.filter) ? saved.filter : 'all',
+            sort: OVERVIEW_SORTS.some(s => s.id === saved.sort) ? saved.sort : 'recent'
+        };
+    }
+
+    function saveOverviewPrefs(state) {
+        try {
+            window.localStorage.setItem(OVERVIEW_PREFS_KEY, JSON.stringify({ filter: state.filter, sort: state.sort }));
+        } catch (error) {
+            // storage not available: the choice just is not remembered
         }
     }
 
+    // Text lines of a card, like Jellyfin's own cards: episodes show the series
+    // name first and "S1:E2 - Episode name" below, everything else name + year.
+    function getOverviewTexts(details) {
+        if (details.Type === 'Episode' && details.SeriesName) {
+            const hasNumbers = details.ParentIndexNumber != null && details.IndexNumber != null;
+            const number = hasNumbers ? `S${details.ParentIndexNumber}:E${details.IndexNumber}` : '';
+            const pad = n => String(n).padStart(5, '0');
+            return {
+                title: details.SeriesName,
+                subtitle: [number, details.Name].filter(Boolean).join(' - '),
+                sortTitle: hasNumbers
+                    ? `${details.SeriesName} ${pad(details.ParentIndexNumber)} ${pad(details.IndexNumber)}`
+                    : `${details.SeriesName} ${details.Name || ''}`
+            };
+        }
+        return {
+            title: details.Name || 'Unknown',
+            subtitle: details.ProductionYear ? String(details.ProductionYear) : '',
+            sortTitle: details.SortName || details.Name || ''
+        };
+    }
+
+    // Poster for a card: episodes use the series poster (their own image is a wide thumbnail)
+    function getOverviewImageUrl(details) {
+        let imageItemId = details.Id;
+        let tag = details.ImageTags && details.ImageTags.Primary;
+        if (details.Type === 'Episode' && details.SeriesId && details.SeriesPrimaryImageTag) {
+            imageItemId = details.SeriesId;
+            tag = details.SeriesPrimaryImageTag;
+        }
+        if (!tag) {
+            return null;
+        }
+        return ApiClient.getImageUrl(imageItemId, { type: 'Primary', maxHeight: 400, quality: 90, tag: tag });
+    }
+
+    // All rated items the current user may see, with the Jellyfin item details
+    async function loadOverviewItems() {
+        const ratingsData = await apiRequest('api/UserRatings/AllRatedItems');
+        const rated = (ratingsData && ratingsData.items) || [];
+        if (rated.length === 0) {
+            return [];
+        }
+        rated.forEach(entry => {
+            entry.itemId = normalizeId(entry.itemId);
+        });
+
+        // Fetch the item details in a few batched requests instead of one request per item.
+        // Jellyfin leaves out items that were deleted or that this user may not see.
+        const userId = ApiClient.getCurrentUserId();
+        const batchSize = 80;
+        const requests = [];
+        for (let start = 0; start < rated.length; start += batchSize) {
+            const ids = rated.slice(start, start + batchSize).map(entry => entry.itemId);
+            requests.push(ApiClient.getJSON(ApiClient.getUrl('Items', {
+                userId: userId,
+                ids: ids.join(','),
+                fields: 'SortName',
+                enableUserData: false,
+                enableTotalRecordCount: false
+            })));
+        }
+        const detailsById = new Map();
+        for (const result of await Promise.all(requests)) {
+            for (const details of (result && result.Items) || []) {
+                detailsById.set(normalizeId(details.Id), details);
+            }
+        }
+
+        return rated
+            .filter(entry => detailsById.has(entry.itemId))
+            .map(entry => {
+                const details = detailsById.get(entry.itemId);
+                return Object.assign({}, entry, getOverviewTexts(details), {
+                    details: details,
+                    averageRating: Number(entry.averageRating) || 0,
+                    totalRatings: Number(entry.totalRatings) || 0,
+                    lastRatedTs: entry.lastRated ? Date.parse(entry.lastRated) || 0 : 0
+                });
+            });
+    }
+
+    // "Who rated what" panel for a card (shown on hover). One row per user:
+    // "★ 4  Anna", the star in that user's own color.
+    const MAX_HOVER_ROWS = 7;
+    const SAFE_COLOR = /^(hsl\(\d{1,3}, \d{1,3}%, \d{1,3}%\)|#[0-9a-fA-F]{3,8})$/;
+    function buildHoverPanel(item) {
+        const ratings = Array.isArray(item.ratings) ? item.ratings : [];
+        if (ratings.length === 0) {
+            return ''; // older server without per-user ratings: no panel
+        }
+
+        const shown = ratings.length > MAX_HOVER_ROWS ? ratings.slice(0, MAX_HOVER_ROWS - 1) : ratings;
+        const rows = shown.map(r => {
+            const color = SAFE_COLOR.test(r.color || '') ? r.color : '#ffd700';
+            const score = Number.isFinite(Number(r.rating)) ? Number(r.rating) : '?';
+            const name = escapeHtml(r.userName || 'Unknown');
+            return `<div class="ur-card-hover-row">`
+                + `<span class="ur-card-hover-score"><span class="ur-card-hover-star" style="color: ${color};">★</span>${score}</span>`
+                + `<span class="ur-card-hover-user">${name}</span>`
+                + `</div>`;
+        }).join('');
+        const more = ratings.length > shown.length
+            ? `<div class="ur-card-hover-more">+${ratings.length - shown.length} more</div>`
+            : '';
+
+        return `<div class="ur-card-hover" aria-hidden="true">${rows}${more}</div>`;
+    }
+
+    function buildOverviewCard(item) {
+        const details = item.details;
+        const title = escapeHtml(item.title);
+        const subtitle = item.subtitle ? escapeHtml(item.subtitle) : '&nbsp;';
+        const href = `#/details?id=${item.itemId}&serverId=${encodeURIComponent(ApiClient.serverId())}`;
+        const imageUrl = getOverviewImageUrl(details);
+        const image = imageUrl
+            ? `<a href="${href}" class="cardImageContainer cardContent ur-card-link" aria-label="${title}" style="background-image: url('${escapeHtml(imageUrl)}');"></a>`
+            : `<a href="${href}" class="cardImageContainer cardContent defaultCardBackground defaultCardBackground1 ur-card-link" aria-label="${title}"><div class="cardText cardDefaultText">${title}</div></a>`;
+
+        // Same structure and classes as a card in Jellyfin's library grid
+        return `
+            <div class="card portraitCard ur-card" data-ur-type="${escapeHtml(details.Type || '')}">
+                <div class="cardBox cardBox-bottompadded">
+                    <div class="cardScalable">
+                        <div class="cardPadder cardPadder-portrait"></div>
+                        ${image}
+                        <div class="ur-card-badge">
+                            <span class="ur-card-badge-star">★</span>
+                            <span class="ur-card-badge-score">${item.averageRating.toFixed(1)}</span>
+                            <span class="ur-card-badge-count">(${item.totalRatings})</span>
+                        </div>
+                        ${buildHoverPanel(item)}
+                    </div>
+                    <div class="cardText cardTextCentered cardText-first">
+                        <bdi><a href="${href}" class="textActionButton ur-card-link" title="${title}">${title}</a></bdi>
+                    </div>
+                    <div class="cardText cardTextCentered cardText-secondary"><bdi>${subtitle}</bdi></div>
+                </div>
+            </div>
+        `;
+    }
+
+    function buildPagingHtml(start, end, total, page, pageCount) {
+        if (pageCount <= 1) {
+            return '';
+        }
+        return `<span class="ur-paging-text">${start + 1}-${end} of ${total}</span>`
+            + `<button type="button" class="ur-page-button" data-ur-page="prev" aria-label="Previous page" ${page <= 1 ? 'disabled' : ''}>‹</button>`
+            + `<button type="button" class="ur-page-button" data-ur-page="next" aria-label="Next page" ${page >= pageCount ? 'disabled' : ''}>›</button>`;
+    }
+
+    // Render the ratings overview into a container (the overlay below the top bar)
+    async function showRatingsOverview(container) {
+        container.innerHTML = '<div class="ur-overview-message">Loading ratings...</div>';
+
+        let items;
+        try {
+            items = await loadOverviewItems();
+        } catch (error) {
+            console.error('[UserRatings] Error loading the ratings overview:', error);
+            container.innerHTML = `<div class="ur-overview-error"><strong>Error:</strong> ${escapeHtml((error && error.message) || 'Could not load ratings')}</div>`;
+            return;
+        }
+
+        if (items.length === 0) {
+            container.innerHTML = '<div class="ur-overview-message"><div class="ur-overview-message-star">★</div>No rated items yet</div>';
+            return;
+        }
+
+        const state = Object.assign({ page: 1 }, loadOverviewPrefs());
+
+        const chips = OVERVIEW_FILTERS.map(filter => {
+            const count = items.filter(item => filter.matches(item.details.Type)).length;
+            return `<button type="button" class="ur-chip" data-ur-filter="${filter.id}" aria-pressed="false">${filter.label}<span class="ur-chip-count">${count}</span></button>`;
+        }).join('');
+        const options = OVERVIEW_SORTS.map(sort => `<option value="${sort.id}">${sort.label}</option>`).join('');
+
+        container.innerHTML = `
+            <div class="ur-overview padded-bottom-page">
+                <div class="ur-overview-bar padded-left padded-right">
+                    <div class="ur-filter" role="group" aria-label="Filter by type">${chips}</div>
+                    <div class="ur-overview-bar-right">
+                        <div class="ur-paging" data-ur-paging></div>
+                        <label class="ur-sort">
+                            <span class="ur-sort-label">Sort by</span>
+                            <select class="ur-select" data-ur-sort aria-label="Sort by">${options}</select>
+                        </label>
+                    </div>
+                </div>
+                <div class="itemsContainer padded-left padded-right vertical-wrap" data-ur-grid></div>
+                <div class="ur-overview-bar ur-overview-bar-bottom padded-left padded-right">
+                    <div></div>
+                    <div class="ur-paging" data-ur-paging></div>
+                </div>
+            </div>
+        `;
+
+        const grid = container.querySelector('[data-ur-grid]');
+        const sortSelect = container.querySelector('[data-ur-sort]');
+
+        const update = () => {
+            const filter = OVERVIEW_FILTERS.find(f => f.id === state.filter) || OVERVIEW_FILTERS[0];
+            const sort = OVERVIEW_SORTS.find(s => s.id === state.sort) || OVERVIEW_SORTS[0];
+            const visible = items.filter(item => filter.matches(item.details.Type)).sort(sort.compare);
+
+            const pageCount = Math.max(1, Math.ceil(visible.length / OVERVIEW_PAGE_SIZE));
+            state.page = Math.min(Math.max(1, state.page), pageCount);
+            const start = (state.page - 1) * OVERVIEW_PAGE_SIZE;
+            const pageItems = visible.slice(start, start + OVERVIEW_PAGE_SIZE);
+
+            grid.innerHTML = pageItems.length > 0
+                ? pageItems.map(buildOverviewCard).join('')
+                : `<div class="ur-overview-message">${filter.emptyText}</div>`;
+
+            const pagingHtml = buildPagingHtml(start, start + pageItems.length, visible.length, state.page, pageCount);
+            container.querySelectorAll('[data-ur-paging]').forEach(el => {
+                el.innerHTML = pagingHtml;
+            });
+            container.querySelectorAll('[data-ur-filter]').forEach(chip => {
+                const active = chip.getAttribute('data-ur-filter') === filter.id;
+                chip.classList.toggle('ur-chip-active', active);
+                chip.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+            sortSelect.value = sort.id;
+        };
+
+        container.addEventListener('click', (e) => {
+            if (!e.target.closest) return;
+
+            const chip = e.target.closest('[data-ur-filter]');
+            if (chip && container.contains(chip)) {
+                state.filter = chip.getAttribute('data-ur-filter');
+                state.page = 1;
+                saveOverviewPrefs(state);
+                update();
+                return;
+            }
+
+            const pageButton = e.target.closest('[data-ur-page]');
+            if (pageButton && container.contains(pageButton) && !pageButton.disabled) {
+                state.page += pageButton.getAttribute('data-ur-page') === 'next' ? 1 : -1;
+                update();
+                container.scrollTop = 0;
+            }
+        });
+        sortSelect.addEventListener('change', () => {
+            state.sort = sortSelect.value;
+            state.page = 1;
+            saveOverviewPrefs(state);
+            update();
+        });
+
+        update();
+    }
 
     // ------------------------------------------------------------------
     // Ratings overview (Jellyfin 12 layout)
@@ -1514,14 +1645,14 @@
         const overlay = document.createElement('div');
         overlay.id = 'userRatingsOverlay';
         overlay.style.cssText = `position: fixed; top: ${top}px; left: 0; right: 0; bottom: 0;`
-            + ' overflow-y: auto; z-index: 1000;'
-            + ' background: var(--mui-palette-background-default, #101010);';
+            + ' overflow-y: auto; z-index: 1000; background-color: #101010;';
+        applyThemeBackground(overlay);
         overlay.addEventListener('click', (e) => {
             if (!e.target.closest) return;
 
             // Touch devices have no hover: tapping the average badge of a card
             // shows/hides its "who rated what" panel instead.
-            const badge = e.target.closest('.cardIndicators');
+            const badge = e.target.closest('.ur-card-badge');
             if (badge) {
                 const card = badge.closest('.card');
                 if (card && card.querySelector('.ur-card-hover') && window.matchMedia('(hover: none)').matches) {
@@ -1543,7 +1674,28 @@
         htmlOverflowBeforeOverlay = document.documentElement.style.overflow;
         document.documentElement.style.overflow = 'hidden';
 
-        displayRatingsList(overlay).catch(err => console.error('[UserRatings] Error opening overview:', err));
+        showRatingsOverview(overlay).catch(err => console.error('[UserRatings] Error opening overview:', err));
+    }
+
+    // Give the overview the page background of the active Jellyfin theme (dark,
+    // light, ...). The text color is inherited from the theme, so it has to match.
+    function applyThemeBackground(overlay) {
+        try {
+            const source = document.querySelector('.backgroundContainer') || document.documentElement;
+            const themeStyle = window.getComputedStyle(source);
+            const color = themeStyle.backgroundColor;
+            if (color && color !== 'transparent' && !/^rgba\(.*,\s*0\)$/.test(color)) {
+                overlay.style.backgroundColor = color;
+            }
+            if (themeStyle.backgroundImage && themeStyle.backgroundImage !== 'none') {
+                overlay.style.backgroundImage = themeStyle.backgroundImage;
+                overlay.style.backgroundSize = themeStyle.backgroundSize;
+                overlay.style.backgroundPosition = themeStyle.backgroundPosition;
+                overlay.style.backgroundRepeat = themeStyle.backgroundRepeat;
+            }
+        } catch (error) {
+            // keep the dark default
+        }
     }
 
     // Left click without modifier keys (others open new tabs/windows)
