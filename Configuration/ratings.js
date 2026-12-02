@@ -40,12 +40,22 @@
             return result;
         };
     }
-    window.addEventListener('popstate', notifyLocationChange);
-    window.addEventListener('hashchange', notifyLocationChange);
+    // For real browser navigations also re-check the overview directly, even if
+    // an earlier URL change went unnoticed (syncOverviewWithUrl is idempotent).
+    for (const eventName of ['popstate', 'hashchange']) {
+        window.addEventListener(eventName, () => {
+            notifyLocationChange();
+            syncOverviewWithUrl();
+        });
+    }
     // Safety net in case something else replaces the history methods
     setInterval(notifyLocationChange, 500);
 
-    console.log('[UserRatings] Loading plugin...');
+    // Bump on every change to the web script, so the browser console shows
+    // which script version is actually running.
+    const SCRIPT_REVISION = '2.0.1';
+    console.log(`[UserRatings] Loading plugin... (script ${SCRIPT_REVISION})`);
+    window.__userRatingsScriptRevision = SCRIPT_REVISION;
 
     // CSS for inline ratings UI
     const style = document.createElement('style');
@@ -1368,6 +1378,14 @@
         overlay.style.cssText = `position: fixed; top: ${top}px; left: 0; right: 0; bottom: 0;`
             + ' overflow-y: auto; z-index: 1000;'
             + ' background: var(--mui-palette-background-default, #101010);';
+        // Clicking an item card navigates away (Jellyfin handles the click and
+        // pushes the new URL). Close the overview right away instead of relying
+        // only on noticing the URL change.
+        overlay.addEventListener('click', (e) => {
+            if (e.target.closest && e.target.closest('.card')) {
+                setTimeout(closeRatingsOverlay, 0);
+            }
+        });
         document.body.appendChild(overlay);
         document.documentElement.style.overflow = 'hidden';
 
@@ -1443,6 +1461,16 @@
     }
 
     onLocationChange(syncOverviewWithUrl);
+
+    // Any link outside the overview (toolbar, side menu, ...) leaves it
+    document.addEventListener('click', (e) => {
+        const overlay = document.querySelector('#userRatingsOverlay');
+        if (!overlay || !e.target.closest) return;
+        const link = e.target.closest('a[href]');
+        if (link && !overlay.contains(link) && !link.hasAttribute('data-ratings-nav')) {
+            setTimeout(closeRatingsOverlay, 0);
+        }
+    }, true);
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && isOverviewUrl()) {
             window.history.back();
