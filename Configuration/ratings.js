@@ -272,6 +272,68 @@
             color: #e0e0e0;
             line-height: 1.4;
         }
+
+        /* Overview cards: "who rated what" panel shown while hovering a card */
+        .ur-card-hover {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            box-sizing: border-box;
+            /* top padding leaves room for the average badge in the corner */
+            padding: 2.9em 0.6em 0.5em;
+            background: rgba(0, 0, 0, 0.72);
+            border-radius: 0.2em;
+            display: flex;
+            flex-direction: column;
+            gap: 0.3em;
+            overflow: hidden;
+            text-align: left;
+            font-size: 0.9em;
+            line-height: 1.3;
+            color: #fff;
+            opacity: 0;
+            transition: opacity 0.15s ease;
+            /* never catch clicks: the card link underneath must stay clickable */
+            pointer-events: none;
+        }
+        @media (hover: hover) {
+            .card:hover .ur-card-hover,
+            .card:focus-within .ur-card-hover {
+                opacity: 1;
+            }
+        }
+        /* touch devices: toggled by tapping the average badge */
+        .card.ur-card-hover-pinned .ur-card-hover {
+            opacity: 1;
+        }
+        .ur-card-hover-row {
+            display: flex;
+            align-items: baseline;
+            gap: 0.5em;
+            min-width: 0;
+            white-space: nowrap;
+        }
+        .ur-card-hover-score {
+            flex: none;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+        .ur-card-hover-star {
+            color: #ffd700;
+            margin-right: 0.25em;
+        }
+        .ur-card-hover-user {
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            font-weight: 600;
+        }
+        .ur-card-hover-more {
+            color: rgba(255, 255, 255, 0.65);
+            font-size: 0.9em;
+        }
     `;
     document.head.appendChild(style);
 
@@ -1040,6 +1102,11 @@
             const ratingsData = await apiRequest('api/UserRatings/AllRatedItems');
             const items = ratingsData.items || [];
 
+            // Use Jellyfin's own id format (32 hex digits, no dashes) everywhere
+            items.forEach(item => {
+                item.itemId = String(item.itemId).replace(/-/g, '').toLowerCase();
+            });
+
             if (items.length === 0) {
                 ratingsTabContent.innerHTML = `
                     <div style="padding: 4em 2em; text-align: center;">
@@ -1106,6 +1173,33 @@
             const recentSeries = series.slice(0, recentItemsLimit);
             const recentEpisodes = episodes.slice(0, recentItemsLimit);
 
+            // "Who rated what" panel for a card (shown on hover). One row per user:
+            // "★ 4  Anna", the name in that user's own color.
+            const MAX_HOVER_ROWS = 7;
+            const SAFE_COLOR = /^(hsl\(\d{1,3}, \d{1,3}%, \d{1,3}%\)|#[0-9a-fA-F]{3,8})$/;
+            const buildHoverPanel = (item) => {
+                const ratings = Array.isArray(item.ratings) ? item.ratings : [];
+                if (ratings.length === 0) {
+                    return ''; // older server without per-user ratings: no panel
+                }
+
+                const shown = ratings.length > MAX_HOVER_ROWS ? ratings.slice(0, MAX_HOVER_ROWS - 1) : ratings;
+                const rows = shown.map(r => {
+                    const color = SAFE_COLOR.test(r.color || '') ? r.color : '#ffffff';
+                    const score = Number.isFinite(Number(r.rating)) ? Number(r.rating) : '?';
+                    const name = escapeHtml(r.userName || 'Unknown');
+                    return `<div class="ur-card-hover-row">`
+                        + `<span class="ur-card-hover-score"><span class="ur-card-hover-star">★</span>${score}</span>`
+                        + `<span class="ur-card-hover-user" style="color: ${color};">${name}</span>`
+                        + `</div>`;
+                }).join('');
+                const more = ratings.length > shown.length
+                    ? `<div class="ur-card-hover-more">+${ratings.length - shown.length} more</div>`
+                    : '';
+
+                return `<div class="ur-card-hover" aria-hidden="true">${rows}${more}</div>`;
+            };
+
             // Function to build the ratings grid HTML for a category
             const buildCategoryGrid = (items) => items.map(item => {
                 const details = item.details;
@@ -1136,6 +1230,7 @@
                                         <span style="opacity: 0.7; font-size: 0.85em;">(${count})</span>
                                     </div>
                                 </div>
+                                ${buildHoverPanel(item)}
                             </div>
                             <div class="cardText cardTextCentered cardText-first">
                                 <bdi>
@@ -1359,37 +1454,101 @@
         });
     }
 
+    let htmlOverflowBeforeOverlay = '';
+    let overviewRetryTimer = null;
+
     function closeRatingsOverlay() {
         const overlay = document.querySelector('#userRatingsOverlay');
         if (overlay) {
             overlay.remove();
-            document.documentElement.style.overflow = '';
+            document.documentElement.style.overflow = htmlOverflowBeforeOverlay;
+        }
+    }
+
+    // Jellyfin is logged in and its API client can be used
+    function isClientReady() {
+        try {
+            return !!(window.ApiClient && ApiClient.getCurrentUserId() && ApiClient.accessToken());
+        } catch (error) {
+            return false;
+        }
+    }
+
+    // Bottom edge of Jellyfin's top bar, or null while it is not rendered yet
+    function getToolbarBottom() {
+        const appBar = document.querySelector('.MuiAppBar-root');
+        if (!appBar) return null;
+        const rect = appBar.getBoundingClientRect();
+        if (rect.height === 0) return null;
+        return Math.max(0, Math.round(rect.bottom));
+    }
+
+    // Keep the overview directly below the top bar (its height can change)
+    function positionRatingsOverlay() {
+        const overlay = document.querySelector('#userRatingsOverlay');
+        const top = getToolbarBottom();
+        if (overlay && top !== null) {
+            overlay.style.top = `${top}px`;
         }
     }
 
     function openRatingsOverlay() {
-        if (document.querySelector('#userRatingsOverlay')) return;
+        if (document.querySelector('#userRatingsOverlay')) {
+            positionRatingsOverlay();
+            return;
+        }
 
-        const appBar = document.querySelector('.MuiAppBar-root');
-        const top = appBar ? Math.max(0, appBar.getBoundingClientRect().bottom) : 0;
+        // After a page reload on the overview URL this script can run before
+        // Jellyfin has logged in and rendered its top bar. Wait for both.
+        const top = getToolbarBottom();
+        if (!isClientReady() || top === null) {
+            if (!overviewRetryTimer) {
+                overviewRetryTimer = setTimeout(() => {
+                    overviewRetryTimer = null;
+                    syncOverviewWithUrl();
+                }, 250);
+            }
+            return;
+        }
 
         const overlay = document.createElement('div');
         overlay.id = 'userRatingsOverlay';
         overlay.style.cssText = `position: fixed; top: ${top}px; left: 0; right: 0; bottom: 0;`
             + ' overflow-y: auto; z-index: 1000;'
             + ' background: var(--mui-palette-background-default, #101010);';
-        // Clicking an item card navigates away (Jellyfin handles the click and
-        // pushes the new URL). Close the overview right away instead of relying
-        // only on noticing the URL change.
         overlay.addEventListener('click', (e) => {
-            if (e.target.closest && e.target.closest('.card')) {
+            if (!e.target.closest) return;
+
+            // Touch devices have no hover: tapping the average badge of a card
+            // shows/hides its "who rated what" panel instead.
+            const badge = e.target.closest('.cardIndicators');
+            if (badge) {
+                const card = badge.closest('.card');
+                if (card && card.querySelector('.ur-card-hover') && window.matchMedia('(hover: none)').matches) {
+                    const show = !card.classList.contains('ur-card-hover-pinned');
+                    overlay.querySelectorAll('.ur-card-hover-pinned').forEach(el => el.classList.remove('ur-card-hover-pinned'));
+                    card.classList.toggle('ur-card-hover-pinned', show);
+                }
+                return; // the badge is not a link
+            }
+
+            // Clicking a card link navigates away (Jellyfin handles the click and
+            // pushes the new URL). Close the overview right away instead of
+            // relying only on noticing the URL change.
+            if (isPlainClick(e) && e.target.closest('.card a[href]')) {
                 setTimeout(closeRatingsOverlay, 0);
             }
         });
         document.body.appendChild(overlay);
+        htmlOverflowBeforeOverlay = document.documentElement.style.overflow;
         document.documentElement.style.overflow = 'hidden';
 
         displayRatingsList(overlay).catch(err => console.error('[UserRatings] Error opening overview:', err));
+    }
+
+    // Left click without modifier keys (others open new tabs/windows)
+    function isPlainClick(e) {
+        return e.button === 0 && !e.ctrlKey && !e.metaKey && !e.shiftKey && !e.altKey;
     }
 
     function syncOverviewWithUrl() {
@@ -1467,13 +1626,15 @@
         const overlay = document.querySelector('#userRatingsOverlay');
         if (!overlay || !e.target.closest) return;
         const link = e.target.closest('a[href]');
-        if (link && !overlay.contains(link) && !link.hasAttribute('data-ratings-nav')) {
+        if (isPlainClick(e) && link && !overlay.contains(link) && !link.hasAttribute('data-ratings-nav')) {
             setTimeout(closeRatingsOverlay, 0);
         }
     }, true);
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && isOverviewUrl()) {
-            window.history.back();
+        // Escape leaves the overview and shows the home page.
+        // (Not history.back(): after a reload that could leave Jellyfin entirely.)
+        if (e.key === 'Escape' && isOverviewUrl() && document.querySelector('#userRatingsOverlay')) {
+            window.location.hash = '#/home';
         }
     });
 
@@ -1485,8 +1646,11 @@
         requestAnimationFrame(() => {
             entryPointsScheduled = false;
             injectEntryPoints();
+            positionRatingsOverlay();
         });
     }).observe(document.body, { subtree: true, childList: true });
+
+    window.addEventListener('resize', positionRatingsOverlay);
 
     injectEntryPoints();
     syncOverviewWithUrl();

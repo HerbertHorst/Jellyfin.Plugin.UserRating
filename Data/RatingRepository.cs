@@ -161,7 +161,11 @@ namespace Jellyfin.Plugin.UserRatings.Data
                         ItemId = g.Key,
                         AverageRating = g.Average(r => r.Rating),
                         TotalRatings = g.Count(),
-                        LastRated = g.Max(r => r.Timestamp)
+                        LastRated = g.Max(r => r.Timestamp),
+                        Ratings = g
+                            .OrderByDescending(r => r.Rating)
+                            .ThenBy(r => r.UserName, StringComparer.OrdinalIgnoreCase)
+                            .ToList()
                     })
                     .OrderByDescending(s => s.LastRated)
                     .ToList();

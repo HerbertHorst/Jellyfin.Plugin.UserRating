@@ -33,6 +33,7 @@ A social rating system for Jellyfin that lets users rate movies, TV shows, and e
 - ⭐ Rate any content 1-5 stars
 - 👥 See ratings from other users on your server
 - 📊 Average ratings displayed automatically with total rating counts
+- 🧑‍🤝‍🧑 Hover a card in the ratings overview to see who gave how many stars — every user has their own color (on touch devices: tap the star badge)
 - 💬 Optional notes/comments with ratings
 - 📺 Works on movies, TV shows, and episodes
 - 🎬 **Viewer Ratings Page** - Dedicated browsing interface with:

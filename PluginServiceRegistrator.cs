@@ -11,6 +11,7 @@ namespace Jellyfin.Plugin.UserRatings
         public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
         {
             serviceCollection.AddSingleton<RatingRepository>();
+            serviceCollection.AddSingleton<UserColorStore>();
             serviceCollection.AddHostedService<ScriptInjectionService>();
         }
     }

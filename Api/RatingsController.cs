@@ -28,12 +28,14 @@ namespace Jellyfin.Plugin.UserRatings.Api
         private const int MaxNoteLength = 1000;
 
         private readonly RatingRepository _repository;
+        private readonly UserColorStore _userColors;
         private readonly IUserManager _userManager;
         private readonly ILogger<RatingsController> _logger;
 
-        public RatingsController(RatingRepository repository, IUserManager userManager, ILogger<RatingsController> logger)
+        public RatingsController(RatingRepository repository, UserColorStore userColors, IUserManager userManager, ILogger<RatingsController> logger)
         {
             _repository = repository;
+            _userColors = userColors;
             _userManager = userManager;
             _logger = logger;
         }
@@ -206,7 +208,15 @@ namespace Jellyfin.Plugin.UserRatings.Api
                     itemId = item.ItemId,
                     averageRating = item.AverageRating,
                     totalRatings = item.TotalRatings,
-                    lastRated = item.LastRated
+                    lastRated = item.LastRated,
+                    // Who rated what, for the hover view on the overview cards
+                    ratings = item.Ratings.Select(r => new
+                    {
+                        userId = r.UserId,
+                        userName = r.UserName,
+                        rating = r.Rating,
+                        color = _userColors.GetColor(r.UserId)
+                    })
                 })
             });
         }
