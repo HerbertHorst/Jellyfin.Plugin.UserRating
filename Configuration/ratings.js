@@ -283,7 +283,7 @@
             box-sizing: border-box;
             /* top padding leaves room for the average badge in the corner */
             padding: 2.9em 0.6em 0.5em;
-            background: rgba(0, 0, 0, 0.72);
+            background: rgba(0, 0, 0, 0.84);
             border-radius: 0.2em;
             display: flex;
             flex-direction: column;
@@ -1174,7 +1174,7 @@
             const recentEpisodes = episodes.slice(0, recentItemsLimit);
 
             // "Who rated what" panel for a card (shown on hover). One row per user:
-            // "★ 4  Anna", the name in that user's own color.
+            // "★ 4  Anna", the star in that user's own color.
             const MAX_HOVER_ROWS = 7;
             const SAFE_COLOR = /^(hsl\(\d{1,3}, \d{1,3}%, \d{1,3}%\)|#[0-9a-fA-F]{3,8})$/;
             const buildHoverPanel = (item) => {
@@ -1185,12 +1185,12 @@
 
                 const shown = ratings.length > MAX_HOVER_ROWS ? ratings.slice(0, MAX_HOVER_ROWS - 1) : ratings;
                 const rows = shown.map(r => {
-                    const color = SAFE_COLOR.test(r.color || '') ? r.color : '#ffffff';
+                    const color = SAFE_COLOR.test(r.color || '') ? r.color : '#ffd700';
                     const score = Number.isFinite(Number(r.rating)) ? Number(r.rating) : '?';
                     const name = escapeHtml(r.userName || 'Unknown');
                     return `<div class="ur-card-hover-row">`
-                        + `<span class="ur-card-hover-score"><span class="ur-card-hover-star">★</span>${score}</span>`
-                        + `<span class="ur-card-hover-user" style="color: ${color};">${name}</span>`
+                        + `<span class="ur-card-hover-score"><span class="ur-card-hover-star" style="color: ${color};">★</span>${score}</span>`
+                        + `<span class="ur-card-hover-user">${name}</span>`
                         + `</div>`;
                 }).join('');
                 const more = ratings.length > shown.length
