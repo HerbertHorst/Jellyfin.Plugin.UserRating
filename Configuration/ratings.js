@@ -232,8 +232,6 @@
     let currentRating = 0;
     let isInjecting = false; // Flag to prevent concurrent injections
     let hasTriedRefresh = false; // Flag to prevent infinite refresh loops
-    let isNavigating = false; // Flag to prevent refresh during navigation
-    let lastNavigationTime = 0; // Track when navigation occurred
     let softRetryCount = 0; // Soft re-injection attempts for the current page
     const maxSoftRetries = 5;
 
@@ -308,14 +306,37 @@
         });
     }
 
+    // All plugin API calls go through Jellyfin's own ApiClient. It adds the
+    // "Authorization: MediaBrowser ... Token=..." header; the old X-Emby-Token
+    // header is disabled by default since Jellyfin 12.
+    async function apiRequest(path, method = 'GET') {
+        try {
+            return await ApiClient.fetch({
+                url: ApiClient.getUrl(path),
+                type: method,
+                dataType: 'json',
+                headers: { accept: 'application/json' }
+            });
+        } catch (error) {
+            // ApiClient rejects with the fetch Response for HTTP errors
+            if (error && typeof error.status === 'number') {
+                let body = null;
+                try {
+                    body = await error.json();
+                } catch (e) {
+                    // no JSON body
+                }
+                const err = new Error((body && body.message) || `Server error: ${error.status}`);
+                err.status = error.status;
+                throw err;
+            }
+            throw error;
+        }
+    }
+
     async function loadRatings(itemId) {
         try {
-            const response = await fetch(ApiClient.getUrl(`api/UserRatings/Item/${itemId}`), {
-                headers: {
-                    'X-Emby-Token': ApiClient.accessToken()
-                }
-            });
-            const data = await response.json();
+            const data = await apiRequest(`api/UserRatings/Item/${itemId}`);
             console.log('[UserRatings] Loaded ratings:', data);
             return data;
         } catch (error) {
@@ -326,14 +347,7 @@
 
     async function loadMyRating(itemId) {
         try {
-            const userId = ApiClient.getCurrentUserId();
-            const response = await fetch(ApiClient.getUrl(`api/UserRatings/MyRating/${itemId}?userId=${userId}`), {
-                headers: {
-                    'X-Emby-Token': ApiClient.accessToken()
-                }
-            });
-            const data = await response.json();
-            return data;
+            return await apiRequest(`api/UserRatings/MyRating/${itemId}`);
         } catch (error) {
             console.error('[UserRatings] Error loading my rating:', error);
             return null;
@@ -342,24 +356,8 @@
 
     async function saveRating(itemId, rating, note) {
         try {
-            const userId = ApiClient.getCurrentUserId();
-            const user = await ApiClient.getCurrentUser();
-            const userName = user ? user.Name : 'Unknown';
-            const url = ApiClient.getUrl(`api/UserRatings/Rate?itemId=${itemId}&userId=${userId}&rating=${rating}${note ? '&note=' + encodeURIComponent(note) : ''}&userName=${encodeURIComponent(userName)}`);
-            const response = await fetch(url, {
-                method: 'POST',
-                headers: {
-                    'X-Emby-Token': ApiClient.accessToken()
-                }
-            });
-            
-            if (!response.ok) {
-                const text = await response.text();
-                console.error('[UserRatings] Server error:', response.status, text);
-                return { success: false, message: `Server error: ${response.status}` };
-            }
-            
-            return await response.json();
+            // The server takes the user from the access token
+            return await apiRequest(`api/UserRatings/Rate?itemId=${itemId}&rating=${rating}${note ? '&note=' + encodeURIComponent(note) : ''}`, 'POST');
         } catch (error) {
             console.error('[UserRatings] Error saving rating:', error);
             return { success: false, message: error.message };
@@ -368,15 +366,7 @@
 
     async function deleteRating(itemId) {
         try {
-            const userId = ApiClient.getCurrentUserId();
-            const url = ApiClient.getUrl(`api/UserRatings/Rating?itemId=${itemId}&userId=${userId}`);
-            const response = await fetch(url, {
-                method: 'DELETE',
-                headers: {
-                    'X-Emby-Token': ApiClient.accessToken()
-                }
-            });
-            return await response.json();
+            return await apiRequest(`api/UserRatings/Rating?itemId=${itemId}`, 'DELETE');
         } catch (error) {
             console.error('[UserRatings] Error deleting rating:', error);
             return { success: false, message: error.message };
@@ -908,7 +898,6 @@
     
     // Watch for page changes with more aggressive detection
     let lastUrl = location.href;
-    let lastCheckedItemId = null;
     new MutationObserver((mutations) => {
         const url = location.href;
         
@@ -921,22 +910,12 @@
             removeAllRatingsUI();
             softRetryCount = 0;
             
-            // Hide ratings tab when navigating away from home
-            const ratingsTab = document.querySelector('#ratingsTab');
-            if (ratingsTab && !url.includes('#/home')) {
-                ratingsTab.classList.remove('is-active');
-                ratingsTab.style.display = 'none';
-            }
-            
             // Reset injection state (don't mark as navigating - let normal navigation proceed)
             isInjecting = false;
             injectionAttempts = 0;
             currentItemId = null;
             hasTriedRefresh = false; // Reset refresh flag for new page
-            
-            // Clear navigation flags immediately - don't block navigation
-            isNavigating = false;
-            lastNavigationTime = 0;
+
             
             // Try injection with slight delay
             setTimeout(injectRatingsUI, 150);
@@ -977,138 +956,41 @@
         }
     }).observe(document.body, { subtree: true, childList: true });
 
+    function escapeHtml(value) {
+        return String(value)
+            .replace(/&/g, '&amp;')
+            .replace(/</g, '&lt;')
+            .replace(/>/g, '&gt;')
+            .replace(/"/g, '&quot;')
+            .replace(/'/g, '&#39;');
+    }
+
     // Initial injection - start with multiple attempts at different intervals
     setTimeout(injectRatingsUI, 100);
     setTimeout(injectRatingsUI, 300);
     setTimeout(injectRatingsUI, 600);
-    
-    // Also check on hash change
+
     window.addEventListener('hashchange', () => {
-        // Remove old UI on hash change
         removeAllRatingsUI();
         softRetryCount = 0;
-        
-        // Manage page visibility
-        const ratingsTab = document.querySelector('#ratingsTab');
-        const currentHash = window.location.hash;
-        
-        if (ratingsTab) {
-            if (!currentHash.includes('home')) {
-                // Navigating away from home - hide ratings page
-                console.log('[UserRatings] Navigating away from home - hiding ratings page');
-                ratingsTab.style.display = 'none';
-                ratingsTab.classList.add('hide');
-            } else if (currentHash.includes('home')) {
-                // Navigating back to home - ensure ratings page is hidden and only show home page
-                console.log('[UserRatings] Navigating to home - ensuring clean state');
-                ratingsTab.style.display = 'none';
-                ratingsTab.classList.add('hide');
-                
-                // Hide ALL pages except home
-                const allPages = document.querySelectorAll('[data-role="page"]');
-                allPages.forEach(page => {
-                    if (page.id === 'ratingsTab' || !page.classList.contains('homePage')) {
-                        page.classList.add('hide');
-                        page.style.display = 'none';
-                    }
-                });
-                
-                // Show only the home page
-                const homePage = document.querySelector('[data-role="page"].homePage:not(#ratingsTab)');
-                if (homePage) {
-                    homePage.classList.remove('hide');
-                    homePage.style.display = '';
-                    console.log('[UserRatings] Restored home page only');
-                }
-            }
-        }
-        
-        // Reset injection state (don't mark as navigating - let normal navigation proceed)
         isInjecting = false;
         injectionAttempts = 0;
         currentItemId = null;
-        hasTriedRefresh = false; // Reset refresh flag for new page
-        
-        // Clear navigation flags immediately - don't block navigation
-        isNavigating = false;
-        lastNavigationTime = 0;
-        
-        // Try injection with multiple attempts
+        hasTriedRefresh = false;
         setTimeout(injectRatingsUI, 100);
         setTimeout(injectRatingsUI, 300);
     });
 
-    // Function to display ratings list in the home page content area
+    // Render the ratings overview (recently rated + all rated items) into a container
     async function displayRatingsList(targetContainer) {
-        // Find or create the ratings tab content container
-        // (the new toolbar layout passes its own overlay container)
-        let ratingsTabContent = targetContainer || document.querySelector('#ratingsTab');
-        
-            if (!ratingsTabContent) {
-                // Find the home page - this is the main page container
-                const homePage = document.querySelector('[data-role="page"]:not(.hide)');
-                
-                if (!homePage) {
-                    console.error('[UserRatings] Could not find home page');
-                    return;
-                }
-                
-                // Try multiple selectors to find the content container
-                let scrollContainer = homePage.querySelector('.scrollY');
-                if (!scrollContainer) {
-                    scrollContainer = homePage.querySelector('.pageTabContent');
-                }
-                if (!scrollContainer) {
-                    scrollContainer = homePage.querySelector('.scrollContainer');
-                }
-                if (!scrollContainer) {
-                    // Just use the page itself as the container
-                    scrollContainer = homePage;
-                }
-                
-                ratingsTabContent = document.createElement('div');
-                ratingsTabContent.id = 'ratingsTab';
-                ratingsTabContent.className = 'page homePage libraryPage hide';
-                ratingsTabContent.setAttribute('data-role', 'page');
-                ratingsTabContent.style.position = 'absolute';
-                ratingsTabContent.style.top = '0';
-                ratingsTabContent.style.left = '0';
-                ratingsTabContent.style.right = '0';
-                ratingsTabContent.style.bottom = '0';
-                ratingsTabContent.style.overflow = 'auto';
-                
-                // Add as sibling to home page
-                homePage.parentNode.appendChild(ratingsTabContent);
-            }
-        
-        // Hide the home page and show ratings tab (old layout only)
-        if (!targetContainer) {
-            const homePage = document.querySelector('[data-role="page"]:not(.hide):not(#ratingsTab)');
-            if (homePage) {
-                homePage.classList.add('hide');
-            }
-        }
-        
-        ratingsTabContent.classList.remove('hide');
-        ratingsTabContent.style.display = 'block';
-        ratingsTabContent.style.pointerEvents = 'auto';
+        const ratingsTabContent = targetContainer;
 
         // Show loading
         ratingsTabContent.innerHTML = '<div style="padding: 3em 2em; text-align: center; color: rgba(255,255,255,0.6);">Loading ratings...</div>';
 
         try {
             // Get all rated items
-            const ratingsResponse = await fetch(ApiClient.getUrl('api/UserRatings/AllRatedItems'), {
-                headers: {
-                    'X-Emby-Token': ApiClient.accessToken()
-                }
-            });
-
-            if (!ratingsResponse.ok) {
-                throw new Error('Failed to load ratings');
-            }
-
-            const ratingsData = await ratingsResponse.json();
+            const ratingsData = await apiRequest('api/UserRatings/AllRatedItems');
             const items = ratingsData.items || [];
 
             if (items.length === 0) {
@@ -1146,25 +1028,17 @@
                 return;
             }
 
-            // Get all ratings with timestamps to sort by recently rated
-            const allRatingsResponse = await fetch(ApiClient.getUrl('api/UserRatings/AllRatedItems'), {
-                headers: {
-                    'X-Emby-Token': ApiClient.accessToken()
-                }
-            });
-            const allRatingsData = await allRatingsResponse.json();
-
-            // Add timestamp info to items
+            // lastRated is an ISO date string - convert it so it can be sorted numerically
             itemsWithDetails.forEach(item => {
-                const ratingInfo = allRatingsData.items.find(r => r.itemId === item.itemId);
-                item.lastRatedTimestamp = ratingInfo?.lastRated || 0;
+                item.lastRatedTimestamp = item.lastRated ? Date.parse(item.lastRated) || 0 : 0;
             });
 
             // Get plugin configuration
             let recentItemsLimit = 10;
             try {
-                const pluginConfig = await ApiClient.getPluginConfiguration('b8c5d3e7-4f6a-8b9c-1d2e-3f4a5b6c7d8e');
-                recentItemsLimit = pluginConfig.RecentlyRatedItemsCount || 10;
+                // Own endpoint: the regular plugin configuration API is admin-only
+                const pluginConfig = await apiRequest('api/UserRatings/Config');
+                recentItemsLimit = pluginConfig.recentlyRatedItemsCount || 10;
             } catch (error) {
                 // Use default limit of 10
             }
@@ -1197,7 +1071,7 @@
                     quality: 90
                 });
 
-                const title = details.Name || 'Unknown';
+                const title = escapeHtml(details.Name || 'Unknown');
                 const rating = item.averageRating.toFixed(1);
                 const count = item.totalRatings;
                 const serverId = ApiClient.serverId();
@@ -1392,136 +1266,50 @@
             // Render the "All Items" section
             renderAllItemsSection(currentPage, currentSort);
             
-            // Add click handlers to cards
-            ratingsTabContent.querySelectorAll('.card[data-item-id]').forEach(card => {
-                card.addEventListener('click', (e) => {
-                    const itemId = card.getAttribute('data-item-id');
-                    const serverId = ApiClient.serverId();
-                    window.location.hash = `#/details?id=${itemId}&serverId=${serverId}`;
-                });
-            });
 
         } catch (error) {
             console.error('[UserRatings] Error displaying ratings list:', error);
             ratingsTabContent.innerHTML = `
                 <div style="padding: 2em; background: rgba(229, 57, 53, 0.2); border: 1px solid rgba(229, 57, 53, 0.5); border-radius: 8px; color: #ff6b6b; margin: 2em;">
-                    <strong>Error:</strong> ${error.message}
+                    <strong>Error:</strong> ${escapeHtml(error.message)}
                 </div>
             `;
         }
     }
 
-    // Inject ratings tab on home screen
-    function injectRatingsTab() {
-        try {
-            // Only inject on home page
-            if (!window.location.hash.includes('home')) {
-                return;
-            }
-            
-            // Check if tab already exists
-            const existingTab = document.querySelector('[data-ratings-tab="true"]');
-            if (existingTab) {
-                return;
-            }
-
-            // Try to find the tabs container by locating the Home button first
-            const homeButton = Array.from(document.querySelectorAll('.emby-tab-button')).find(btn => 
-                btn.textContent.trim().toLowerCase().includes('home')
-            );
-            
-            let tabsSlider = null;
-            
-            if (homeButton) {
-                tabsSlider = homeButton.parentElement;
-            } else {
-                // Strategy 2: Look for .emby-tabs-slider
-                tabsSlider = document.querySelector('.emby-tabs-slider');
-            }
-            
-            if (!tabsSlider) {
-                return;
-            }
-
-        // Get the next index
-        const existingTabs = tabsSlider.querySelectorAll('.emby-tab-button');
-        const nextIndex = existingTabs.length;
-
-        // Create the ratings tab button
-        const ratingsTab = document.createElement('button');
-        ratingsTab.type = 'button';
-        ratingsTab.setAttribute('is', 'emby-button');
-        ratingsTab.className = 'emby-tab-button emby-button';
-        ratingsTab.setAttribute('data-index', nextIndex);
-        ratingsTab.setAttribute('data-ratings-tab', 'true');
-        ratingsTab.innerHTML = '<div class="emby-button-foreground">User Ratings</div>';
-
-        // Add click handler
-        ratingsTab.addEventListener('click', async function(e) {
-            e.preventDefault();
-            
-            // Remove active class from all tabs
-            tabsSlider.querySelectorAll('.emby-tab-button').forEach(tab => {
-                tab.classList.remove('emby-tab-button-active');
-            });
-            
-            // Add active class to this tab
-            ratingsTab.classList.add('emby-tab-button-active');
-            
-            try {
-                // Load and display ratings list in the home page
-                await displayRatingsList();
-            } catch (error) {
-                console.error('[UserRatings] Error in displayRatingsList:', error);
-            }
-        });
-
-        // Add listeners to other tabs to properly switch content
-        const otherTabs = tabsSlider.querySelectorAll('.emby-tab-button:not([data-ratings-tab="true"])');
-        otherTabs.forEach((tab, index) => {
-            tab.addEventListener('click', function(e) {
-                // Hide ratings tab
-                const ratingsTabContent = document.querySelector('#ratingsTab');
-                if (ratingsTabContent) {
-                    ratingsTabContent.style.display = 'none';
-                    ratingsTabContent.classList.add('hide');
-                }
-                
-                // Show the home page
-                const homePage = document.querySelector('[data-role="page"].hide:not(#ratingsTab)');
-                if (homePage) {
-                    homePage.classList.remove('hide');
-                }
-            }, true); // Use capture to run before Jellyfin's handler
-        });
-
-            // Insert the tab
-            tabsSlider.appendChild(ratingsTab);
-            
-        } catch (error) {
-            console.error('[UserRatings] Tab injection error:', error);
-        }
-    }
 
     // ------------------------------------------------------------------
-    // New Jellyfin layout (MUI toolbar with "Favorites" + library buttons):
-    // there is no tab bar any more, so add a "User Ratings" button to the
-    // toolbar that opens the overview in an overlay below the toolbar.
+    // Ratings overview (Jellyfin 12 layout)
+    //
+    // The overview has its own URL (#/home?userRatings=1) so it works with
+    // the back button and from the mobile menu. Jellyfin renders the home
+    // page for it; we show the overview in an overlay on top.
+    //
+    // Entry points:
+    //  - desktop: "User Ratings" button in the top toolbar (next to Favorites)
+    //  - mobile:  "User Ratings" entry in the side menu (drawer)
     // ------------------------------------------------------------------
+    const OVERVIEW_HASH = '#/home?userRatings=1';
     const STAR_ICON_PATH = 'M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z';
+    const FAVORITES_LINK_SELECTOR = 'a[href="#/home?tab=1"]';
 
-    function getToolbarFavoritesLink() {
-        // react-router (hash router) renders the Favorites button as <a href="#/home?tab=1">
-        const link = document.querySelector('.MuiToolbar-root a[href="#/home?tab=1"]')
-            || document.querySelector('header a[href="#/home?tab=1"]');
-        return link && isVisible(link) ? link : null;
+    function isOverviewUrl() {
+        const hash = window.location.hash;
+        if (!hash.startsWith('#/home?')) return false;
+        return new URLSearchParams(hash.split('?')[1]).get('userRatings') === '1';
     }
 
-    function setToolbarButtonActive(active) {
-        const btn = document.querySelector('[data-ratings-toolbar-button="true"]');
-        if (!btn) return;
-        btn.className = btn.className
-            .replace(active ? /Inherit/g : /Primary/g, active ? 'Primary' : 'Inherit');
+    function starSvg(svgClass) {
+        return `<svg class="${svgClass}" focusable="false" aria-hidden="true" viewBox="0 0 24 24"><path d="${STAR_ICON_PATH}"></path></svg>`;
+    }
+
+    function setEntryPointsActive(active) {
+        document.querySelectorAll('[data-ratings-nav="toolbar"]').forEach(btn => {
+            btn.className = btn.className.replace(active ? /Inherit/g : /Primary/g, active ? 'Primary' : 'Inherit');
+        });
+        document.querySelectorAll('[data-ratings-nav="drawer"]').forEach(link => {
+            link.classList.toggle('Mui-selected', active);
+        });
     }
 
     function closeRatingsOverlay() {
@@ -1530,113 +1318,111 @@
             overlay.remove();
             document.documentElement.style.overflow = '';
         }
-        setToolbarButtonActive(false);
     }
 
-    async function openRatingsOverlay() {
-        let overlay = document.querySelector('#userRatingsOverlay');
-        if (!overlay) {
-            const appBar = document.querySelector('.MuiAppBar-root') || document.querySelector('header');
-            const top = appBar ? Math.max(0, appBar.getBoundingClientRect().bottom) : 64;
+    function openRatingsOverlay() {
+        if (document.querySelector('#userRatingsOverlay')) return;
 
-            overlay = document.createElement('div');
-            overlay.id = 'userRatingsOverlay';
-            overlay.style.cssText = `position: fixed; top: ${top}px; left: 0; right: 0; bottom: 0;`
-                + ' overflow-y: auto; z-index: 1000;'
-                + ' background: var(--mui-palette-background-default, #101010);';
-            document.body.appendChild(overlay);
-            document.documentElement.style.overflow = 'hidden';
+        const appBar = document.querySelector('.MuiAppBar-root');
+        const top = appBar ? Math.max(0, appBar.getBoundingClientRect().bottom) : 0;
+
+        const overlay = document.createElement('div');
+        overlay.id = 'userRatingsOverlay';
+        overlay.style.cssText = `position: fixed; top: ${top}px; left: 0; right: 0; bottom: 0;`
+            + ' overflow-y: auto; z-index: 1000;'
+            + ' background: var(--mui-palette-background-default, #101010);';
+        document.body.appendChild(overlay);
+        document.documentElement.style.overflow = 'hidden';
+
+        displayRatingsList(overlay).catch(err => console.error('[UserRatings] Error opening overview:', err));
+    }
+
+    function syncOverviewWithUrl() {
+        const active = isOverviewUrl();
+        if (active) {
+            openRatingsOverlay();
+        } else {
+            closeRatingsOverlay();
         }
-        setToolbarButtonActive(true);
-        await displayRatingsList(overlay);
+        setEntryPointsActive(active);
     }
 
     function injectToolbarButton() {
+        // Desktop: the toolbar renders Favorites as <a href="#/home?tab=1">
+        const favoritesLink = document.querySelector(`.MuiToolbar-root ${FAVORITES_LINK_SELECTOR}`);
+        if (!favoritesLink) return;
+        const nav = favoritesLink.parentElement;
+        if (!nav || nav.querySelector('[data-ratings-nav="toolbar"]')) return;
+
+        // Clone the Favorites button so we get the exact same MUI styling
+        const btn = favoritesLink.cloneNode(true);
+        btn.setAttribute('href', OVERVIEW_HASH);
+        btn.setAttribute('data-ratings-nav', 'toolbar');
+        btn.removeAttribute('aria-current');
+        btn.className = btn.className.replace(/Primary/g, 'Inherit');
+
+        const startIcon = btn.querySelector('.MuiButton-startIcon');
+        const iconClass = startIcon ? startIcon.className : 'MuiButton-icon MuiButton-startIcon';
+        const svg = btn.querySelector('svg');
+        const svgClass = svg ? svg.getAttribute('class') || '' : '';
+        btn.innerHTML = `<span class="${iconClass}">${starSvg(svgClass)}</span>User Ratings`;
+
+        nav.appendChild(btn);
+        setEntryPointsActive(isOverviewUrl());
+        console.log('[UserRatings] Added "User Ratings" button to toolbar');
+    }
+
+    function injectDrawerEntry() {
+        // Mobile: the side menu renders Favorites as <li><a href="#/home?tab=1"> ... </a></li>
+        const favoritesLink = document.querySelector(`.MuiDrawer-root ${FAVORITES_LINK_SELECTOR}`);
+        if (!favoritesLink) return;
+        const listItem = favoritesLink.closest('li');
+        if (!listItem || !listItem.parentElement) return;
+        if (listItem.parentElement.querySelector('[data-ratings-nav="drawer"]')) return;
+
+        const newItem = listItem.cloneNode(true);
+        const link = newItem.querySelector('a');
+        link.setAttribute('href', OVERVIEW_HASH);
+        link.setAttribute('data-ratings-nav', 'drawer');
+        link.classList.remove('Mui-selected');
+
+        const svg = link.querySelector('svg');
+        if (svg) svg.outerHTML = starSvg(svg.getAttribute('class') || '');
+        const text = link.querySelector('.MuiListItemText-primary') || link.querySelector('.MuiTypography-root');
+        if (text) text.textContent = 'User Ratings';
+
+        listItem.parentElement.insertBefore(newItem, listItem.nextSibling);
+        setEntryPointsActive(isOverviewUrl());
+        console.log('[UserRatings] Added "User Ratings" entry to side menu');
+    }
+
+    function injectEntryPoints() {
         try {
-            const favoritesLink = getToolbarFavoritesLink();
-            if (!favoritesLink) return;
-
-            const nav = favoritesLink.parentElement;
-            if (!nav || nav.querySelector('[data-ratings-toolbar-button="true"]')) return;
-
-            // Clone the Favorites button so we get the exact same MUI styling
-            const btn = favoritesLink.cloneNode(true);
-            btn.removeAttribute('href');
-            btn.setAttribute('role', 'button');
-            btn.setAttribute('tabindex', '0');
-            btn.setAttribute('data-ratings-toolbar-button', 'true');
-            btn.style.cursor = 'pointer';
-            btn.className = btn.className.replace(/Primary/g, 'Inherit');
-
-            const startIcon = btn.querySelector('.MuiButton-startIcon');
-            const iconClass = startIcon ? startIcon.className : 'MuiButton-startIcon';
-            const svg = btn.querySelector('svg');
-            const svgClass = svg ? svg.getAttribute('class') || '' : '';
-            btn.innerHTML = `<span class="${iconClass}"><svg class="${svgClass}" focusable="false" aria-hidden="true" viewBox="0 0 24 24"><path d="${STAR_ICON_PATH}"></path></svg></span>User Ratings`;
-
-            const onActivate = (e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                openRatingsOverlay().catch(err => console.error('[UserRatings] Error opening overview:', err));
-            };
-            btn.addEventListener('click', onActivate);
-            btn.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter' || e.key === ' ') onActivate(e);
-            });
-
-            nav.appendChild(btn);
-            console.log('[UserRatings] Added "User Ratings" button to toolbar');
+            injectToolbarButton();
+            injectDrawerEntry();
         } catch (error) {
-            console.error('[UserRatings] Toolbar button injection error:', error);
+            console.error('[UserRatings] Navigation injection error:', error);
         }
     }
 
-    // Close the overlay when navigating anywhere (cards, toolbar links, back button)
-    window.addEventListener('hashchange', closeRatingsOverlay);
-    document.addEventListener('click', (e) => {
-        const overlay = document.querySelector('#userRatingsOverlay');
-        if (!overlay) return;
-        const link = e.target.closest && e.target.closest('a[href]');
-        // Links inside the overlay (item cards) close it via hashchange instead
-        if (link && !overlay.contains(link)) {
-            closeRatingsOverlay();
-        }
-    }, true);
+    window.addEventListener('hashchange', syncOverviewWithUrl);
     document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape') closeRatingsOverlay();
+        if (e.key === 'Escape' && isOverviewUrl()) {
+            window.history.back();
+        }
     });
 
-    injectToolbarButton();
-    setInterval(injectToolbarButton, 2000);
+    // React re-renders the toolbar/drawer, so keep re-adding our entries
+    let entryPointsScheduled = false;
     new MutationObserver(() => {
-        injectToolbarButton();
+        if (entryPointsScheduled) return;
+        entryPointsScheduled = true;
+        requestAnimationFrame(() => {
+            entryPointsScheduled = false;
+            injectEntryPoints();
+        });
     }).observe(document.body, { subtree: true, childList: true });
 
-    // Try to inject tab on page load and navigation
-    function checkAndInjectTab() {
-        injectRatingsTab();
-    }
-
-    // Try immediately and repeatedly
-    injectRatingsTab();
-    setTimeout(injectRatingsTab, 100);
-    setTimeout(injectRatingsTab, 500);
-    setTimeout(injectRatingsTab, 1000);
-    setTimeout(injectRatingsTab, 2000);
-    setTimeout(injectRatingsTab, 3000);
-    setInterval(injectRatingsTab, 2000);
-
-    // Watch for page changes
-    window.addEventListener('hashchange', () => {
-        setTimeout(injectRatingsTab, 100);
-        setTimeout(injectRatingsTab, 500);
-    });
-
-    // Watch for DOM changes to inject tab
-    new MutationObserver(() => {
-        injectRatingsTab();
-    }).observe(document.body, {
-        subtree: true,
-        childList: true
-    });
+    injectEntryPoints();
+    syncOverviewWithUrl();
 })();

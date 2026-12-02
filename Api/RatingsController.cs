@@ -1,195 +1,227 @@
 using System;
 using System.Linq;
 using System.Net.Mime;
+using System.Security.Claims;
 using Jellyfin.Plugin.UserRatings.Data;
 using Jellyfin.Plugin.UserRatings.Models;
-using MediaBrowser.Common.Configuration;
+using MediaBrowser.Common.Api;
+using MediaBrowser.Controller.Library;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.UserRatings.Api
 {
+    /// <summary>
+    /// Ratings API. All endpoints require a logged in Jellyfin user; the acting
+    /// user is always taken from the access token, never from the request.
+    /// </summary>
     [ApiController]
+    [Authorize]
     [Route("api/UserRatings")]
+    [Produces(MediaTypeNames.Application.Json)]
     public class RatingsController : ControllerBase
     {
-        private readonly RatingRepository _repository;
+        // Claim Jellyfin puts the authenticated user's id in (Jellyfin.Api InternalClaimTypes.UserId)
+        private const string UserIdClaimType = "Jellyfin-UserId";
+        private const int MaxNoteLength = 1000;
 
-        public RatingsController(IApplicationPaths appPaths)
+        private readonly RatingRepository _repository;
+        private readonly IUserManager _userManager;
+        private readonly ILogger<RatingsController> _logger;
+
+        public RatingsController(RatingRepository repository, IUserManager userManager, ILogger<RatingsController> logger)
         {
-            _repository = new RatingRepository(appPaths);
+            _repository = repository;
+            _userManager = userManager;
+            _logger = logger;
         }
 
-        [HttpPost("Rate")]
-        [Produces(MediaTypeNames.Application.Json)]
-        public ActionResult RateItem([FromQuery] Guid itemId, [FromQuery] Guid userId, [FromQuery] int rating, [FromQuery] string? note, [FromQuery] string? userName)
+        private Guid CurrentUserId
         {
+            get
+            {
+                var value = User.FindFirstValue(UserIdClaimType);
+                return Guid.TryParse(value, out var id) ? id : Guid.Empty;
+            }
+        }
+
+        /// <summary>Rate an item as the current user. userId/userName query parameters are ignored (kept for old clients).</summary>
+        [HttpPost("Rate")]
+        public ActionResult RateItem([FromQuery] Guid itemId, [FromQuery] int rating, [FromQuery] string? note)
+        {
+            var userId = CurrentUserId;
+            if (userId == Guid.Empty)
+            {
+                return Unauthorized(new { success = false, message = "Not logged in" });
+            }
+
+            if (itemId == Guid.Empty)
+            {
+                return BadRequest(new { success = false, message = "itemId is required" });
+            }
+
+            if (rating < 1 || rating > 5)
+            {
+                return BadRequest(new { success = false, message = "Rating must be between 1 and 5" });
+            }
+
+            if (note != null && note.Length > MaxNoteLength)
+            {
+                return BadRequest(new { success = false, message = $"Note must be at most {MaxNoteLength} characters" });
+            }
+
             try
             {
-                if (rating < 1 || rating > 5)
-                {
-                    return BadRequest(new { success = false, message = "Rating must be between 1 and 5" });
-                }
-
                 var userRating = new UserRating
                 {
                     ItemId = itemId,
                     UserId = userId,
                     Rating = rating,
-                    Note = note,
+                    Note = string.IsNullOrWhiteSpace(note) ? null : note,
                     Timestamp = DateTime.UtcNow,
-                    UserName = userName ?? "Unknown"
+                    UserName = _userManager.GetUserById(userId)?.Username ?? "Unknown"
                 };
 
                 _repository.SaveRating(userRating);
-
                 return Ok(new { success = true, message = "Rating saved successfully" });
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
+                _logger.LogError(ex, "[UserRatings] Saving rating failed");
+                return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "Saving rating failed" });
             }
         }
 
         [HttpGet("Item/{itemId}")]
-        [Produces(MediaTypeNames.Application.Json)]
         public ActionResult GetItemRatings(Guid itemId)
         {
-            try
-            {
-                var ratings = _repository.GetRatingsForItem(itemId);
-                var stats = _repository.GetStatsForItem(itemId);
+            var ratings = _repository.GetRatingsForItem(itemId);
+            var stats = _repository.GetStatsForItem(itemId);
 
-                return Ok(new
-                {
-                    success = true,
-                    ratings = ratings.Select(r => new
-                    {
-                        userId = r.UserId,
-                        userName = r.UserName,
-                        rating = r.Rating,
-                        note = r.Note,
-                        timestamp = r.Timestamp
-                    }),
-                    averageRating = stats.AverageRating,
-                    totalRatings = stats.TotalRatings
-                });
-            }
-            catch (Exception ex)
+            return Ok(new
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
-            }
+                success = true,
+                ratings = ratings.Select(r => new
+                {
+                    userId = r.UserId,
+                    userName = r.UserName,
+                    rating = r.Rating,
+                    note = r.Note,
+                    timestamp = r.Timestamp
+                }),
+                averageRating = stats.AverageRating,
+                totalRatings = stats.TotalRatings
+            });
         }
 
         [HttpGet("User/{userId}")]
-        [Produces(MediaTypeNames.Application.Json)]
         public ActionResult GetUserRatings(Guid userId)
         {
-            try
-            {
-                var ratings = _repository.GetRatingsForUser(userId);
+            var ratings = _repository.GetRatingsForUser(userId);
 
-                return Ok(new
-                {
-                    success = true,
-                    ratings = ratings.Select(r => new
-                    {
-                        itemId = r.ItemId,
-                        rating = r.Rating,
-                        note = r.Note,
-                        timestamp = r.Timestamp
-                    })
-                });
-            }
-            catch (Exception ex)
+            return Ok(new
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
-            }
+                success = true,
+                ratings = ratings.Select(r => new
+                {
+                    itemId = r.ItemId,
+                    rating = r.Rating,
+                    note = r.Note,
+                    timestamp = r.Timestamp
+                })
+            });
         }
 
+        /// <summary>Delete the current user's rating for an item.</summary>
         [HttpDelete("Rating")]
-        [Produces(MediaTypeNames.Application.Json)]
-        public ActionResult DeleteRating([FromQuery] Guid itemId, [FromQuery] Guid userId)
+        public ActionResult DeleteRating([FromQuery] Guid itemId)
         {
+            var userId = CurrentUserId;
+            if (userId == Guid.Empty)
+            {
+                return Unauthorized(new { success = false, message = "Not logged in" });
+            }
+
             try
             {
                 _repository.DeleteRating(itemId, userId);
-
                 return Ok(new { success = true, message = "Rating deleted successfully" });
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
+                _logger.LogError(ex, "[UserRatings] Deleting rating failed");
+                return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "Deleting rating failed" });
             }
         }
 
+        /// <summary>The current user's rating for an item.</summary>
         [HttpGet("MyRating/{itemId}")]
-        [Produces(MediaTypeNames.Application.Json)]
-        public ActionResult GetMyRating(Guid itemId, [FromQuery] Guid userId)
+        public ActionResult GetMyRating(Guid itemId)
         {
-            try
-            {
-                var rating = _repository.GetRating(itemId, userId);
+            var rating = _repository.GetRating(itemId, CurrentUserId);
 
-                if (rating == null)
-                {
-                    return Ok(new { success = true, rating = (int?)null });
-                }
-
-                return Ok(new
-                {
-                    success = true,
-                    rating = rating.Rating,
-                    note = rating.Note,
-                    timestamp = rating.Timestamp
-                });
-            }
-            catch (Exception ex)
+            if (rating == null)
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
+                return Ok(new { success = true, rating = (int?)null });
             }
+
+            return Ok(new
+            {
+                success = true,
+                rating = rating.Rating,
+                note = rating.Note,
+                timestamp = rating.Timestamp
+            });
         }
 
+        /// <summary>Delete every rating. Administrators only.</summary>
         [HttpDelete("DeleteAll")]
-        [Produces(MediaTypeNames.Application.Json)]
+        [Authorize(Policy = Policies.RequiresElevation)]
         public ActionResult DeleteAllRatings()
         {
             try
             {
                 _repository.DeleteAllRatings();
-
                 return Ok(new { success = true, message = "All ratings have been deleted successfully" });
             }
             catch (Exception ex)
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
+                _logger.LogError(ex, "[UserRatings] Deleting all ratings failed");
+                return StatusCode(StatusCodes.Status500InternalServerError, new { success = false, message = "Deleting ratings failed" });
             }
         }
 
         [HttpGet("AllRatedItems")]
-        [Produces(MediaTypeNames.Application.Json)]
         public ActionResult GetAllRatedItems()
         {
-            try
-            {
-                var ratedItems = _repository.GetAllRatedItems();
+            var ratedItems = _repository.GetAllRatedItems();
 
-                return Ok(new
-                {
-                    success = true,
-                    items = ratedItems.Select(item => new
-                    {
-                        itemId = item.ItemId,
-                        averageRating = item.AverageRating,
-                        totalRatings = item.TotalRatings,
-                        lastRated = item.LastRated
-                    })
-                });
-            }
-            catch (Exception ex)
+            return Ok(new
             {
-                return StatusCode(500, new { success = false, message = ex.Message });
-            }
+                success = true,
+                items = ratedItems.Select(item => new
+                {
+                    itemId = item.ItemId,
+                    averageRating = item.AverageRating,
+                    totalRatings = item.TotalRatings,
+                    lastRated = item.LastRated
+                })
+            });
+        }
+
+        /// <summary>
+        /// Plugin settings needed by the web UI. The regular plugin configuration
+        /// endpoint is admin-only, so normal users could not read them.
+        /// </summary>
+        [HttpGet("Config")]
+        public ActionResult GetClientConfig()
+        {
+            return Ok(new
+            {
+                recentlyRatedItemsCount = Plugin.Instance?.Configuration.RecentlyRatedItemsCount ?? 10
+            });
         }
     }
 }
-

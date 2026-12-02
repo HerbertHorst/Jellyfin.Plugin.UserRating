@@ -85,30 +85,29 @@
                 
                 Dashboard.showLoadingMsg();
                 
-                fetch(ApiClient.getUrl('api/UserRatings/DeleteAll'), {
-                    method: 'DELETE',
-                    headers: {
-                        'X-Emby-Token': ApiClient.accessToken()
-                    }
-                }).then(function (response) {
-                    return response.json();
+                // ApiClient adds the Authorization header (X-Emby-Token is disabled in Jellyfin 12)
+                ApiClient.fetch({
+                    url: ApiClient.getUrl('api/UserRatings/DeleteAll'),
+                    type: 'DELETE',
+                    dataType: 'json',
+                    headers: { accept: 'application/json' }
                 }).then(function (result) {
                     Dashboard.hideLoadingMsg();
                     resultDiv.style.display = 'block';
                     
                     if (result.success) {
-                        resultDiv.innerHTML = result.message || 'All ratings have been deleted';
+                        resultDiv.textContent = result.message || 'All ratings have been deleted';
                         resultDiv.style.backgroundColor = '#4CAF50';
                         resultDiv.style.color = 'white';
                     } else {
-                        resultDiv.innerHTML = result.message || 'Error deleting ratings';
+                        resultDiv.textContent = result.message || 'Error deleting ratings';
                         resultDiv.style.backgroundColor = '#f44336';
                         resultDiv.style.color = 'white';
                     }
                 }).catch(function (error) {
                     Dashboard.hideLoadingMsg();
                     resultDiv.style.display = 'block';
-                    resultDiv.innerHTML = 'Error: ' + error.message;
+                    resultDiv.textContent = 'Error: ' + ((error && error.status) ? 'Server error ' + error.status : (error && error.message) || error);
                     resultDiv.style.backgroundColor = '#f44336';
                     resultDiv.style.color = 'white';
                 });
