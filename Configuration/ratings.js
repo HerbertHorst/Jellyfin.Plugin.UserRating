@@ -8,6 +8,43 @@
     }
     window.__userRatingsLoaded = true;
 
+    // ------------------------------------------------------------------
+    // URL change detection. Jellyfin 12 (React Router) navigates with
+    // history.pushState, which fires neither "hashchange" nor "popstate".
+    // Wrap pushState/replaceState so we notice every navigation.
+    // ------------------------------------------------------------------
+    const locationListeners = [];
+    let lastKnownHref = window.location.href;
+
+    function notifyLocationChange() {
+        if (window.location.href === lastKnownHref) return;
+        lastKnownHref = window.location.href;
+        for (const listener of locationListeners) {
+            try {
+                listener();
+            } catch (error) {
+                console.error('[UserRatings] Location listener error:', error);
+            }
+        }
+    }
+
+    function onLocationChange(listener) {
+        locationListeners.push(listener);
+    }
+
+    for (const method of ['pushState', 'replaceState']) {
+        const original = window.history[method];
+        window.history[method] = function () {
+            const result = original.apply(this, arguments);
+            notifyLocationChange();
+            return result;
+        };
+    }
+    window.addEventListener('popstate', notifyLocationChange);
+    window.addEventListener('hashchange', notifyLocationChange);
+    // Safety net in case something else replaces the history methods
+    setInterval(notifyLocationChange, 500);
+
     console.log('[UserRatings] Loading plugin...');
 
     // CSS for inline ratings UI
@@ -970,7 +1007,7 @@
     setTimeout(injectRatingsUI, 300);
     setTimeout(injectRatingsUI, 600);
 
-    window.addEventListener('hashchange', () => {
+    onLocationChange(() => {
         removeAllRatingsUI();
         softRetryCount = 0;
         isInjecting = false;
@@ -1077,7 +1114,7 @@
                 const serverId = ApiClient.serverId();
 
                 return `
-                    <div data-index="0" data-isfolder="false" data-serverid="${serverId}" data-id="${item.itemId}" data-type="${details.Type}" data-mediatype="Video" class="card portraitCard card-hoverable card-withuserdata" style="min-width: 150px; max-width: 250px;">
+                    <div data-index="0" data-isfolder="${details.IsFolder ? 'true' : 'false'}" data-serverid="${serverId}" data-id="${item.itemId}" data-type="${details.Type}" data-mediatype="${details.MediaType || ''}" class="card portraitCard card-hoverable card-withuserdata" style="min-width: 150px; max-width: 250px;">
                         <div class="cardBox cardBox-bottompadded">
                             <div class="cardScalable">
                                 <div class="cardPadder cardPadder-portrait"></div>
@@ -1405,7 +1442,7 @@
         }
     }
 
-    window.addEventListener('hashchange', syncOverviewWithUrl);
+    onLocationChange(syncOverviewWithUrl);
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && isOverviewUrl()) {
             window.history.back();

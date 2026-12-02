@@ -7,6 +7,11 @@ name: Build and Release
 # Version scheme: MAJOR.MINOR comes from VERSION.txt, the PATCH number is
 # counted up automatically. Change VERSION.txt (e.g. to 1.9) to start a new
 # series at 1.9.0.
+#
+# Replacing a broken release: if the pushed commit message (for a merged PR:
+# the PR title) contains "[replace-release]", or the workflow is started by
+# hand with "replace_latest" checked, NO new version is created. Instead the
+# latest release (its tag, zip and manifest entry) is rebuilt from this commit.
 
 on:
   push:
@@ -18,6 +23,11 @@ on:
       - 'screenshots/**'
       - 'LICENSE'
   workflow_dispatch:
+    inputs:
+      replace_latest:
+        description: 'Rebuild and replace the latest release instead of creating a new version'
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -37,29 +47,50 @@ jobs:
       with:
         fetch-depth: 0
 
-    - name: Determine next version
+    - name: Determine version
       id: version
+      env:
+        COMMIT_MESSAGE: ${{ github.event.head_commit.message }}
+        REPLACE_INPUT: ${{ github.event.inputs.replace_latest }}
       run: |
-        BASE=$(tr -d '[:space:]' < VERSION.txt | cut -d. -f1-2)
-        if ! [[ "$BASE" =~ ^[0-9]+\.[0-9]+$ ]]; then
-          echo "VERSION.txt must contain MAJOR.MINOR (e.g. 1.8), got '$BASE'" >&2
-          exit 1
-        fi
-
         git fetch --tags --force
-        LAST_PATCH=$(git tag -l "v${BASE}.*" | sed -E "s/^v${BASE//./\\.}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
-        if [ -z "$LAST_PATCH" ]; then
-          NEXT_PATCH=0
-        else
-          NEXT_PATCH=$((LAST_PATCH + 1))
-        fi
-        VERSION="${BASE}.${NEXT_PATCH}"
 
-        PREV_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+        REPLACE=false
+        if [ "$REPLACE_INPUT" = "true" ] || [[ "$COMMIT_MESSAGE" == *"[replace-release]"* ]]; then
+          REPLACE=true
+        fi
+
+        if [ "$REPLACE" = "true" ]; then
+          # Rebuild the newest existing release under the same version
+          LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          if [ -z "$LATEST_TAG" ]; then
+            echo "No existing release to replace" >&2
+            exit 1
+          fi
+          VERSION=${LATEST_TAG#v}
+          PREV_TAG=$(git tag -l 'v*' --sort=-v:refname | sed -n 2p)
+          echo "Replacing release $LATEST_TAG"
+        else
+          BASE=$(tr -d '[:space:]' < VERSION.txt | cut -d. -f1-2)
+          if ! [[ "$BASE" =~ ^[0-9]+\.[0-9]+$ ]]; then
+            echo "VERSION.txt must contain MAJOR.MINOR (e.g. 1.8), got '$BASE'" >&2
+            exit 1
+          fi
+
+          LAST_PATCH=$(git tag -l "v${BASE}.*" | sed -E "s/^v${BASE//./\\.}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+          if [ -z "$LAST_PATCH" ]; then
+            NEXT_PATCH=0
+          else
+            NEXT_PATCH=$((LAST_PATCH + 1))
+          fi
+          VERSION="${BASE}.${NEXT_PATCH}"
+          PREV_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+        fi
 
         echo "version=$VERSION" >> "$GITHUB_OUTPUT"
         echo "prev_tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
-        echo "Next version: $VERSION (previous tag: ${PREV_TAG:-none})"
+        echo "replace=$REPLACE" >> "$GITHUB_OUTPUT"
+        echo "Version: $VERSION (replace: $REPLACE, previous tag: ${PREV_TAG:-none})"
 
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
@@ -103,6 +134,7 @@ jobs:
         echo "short=$SHORT" >> "$GITHUB_OUTPUT"
 
     - name: Create GitHub release
+      if: steps.version.outputs.replace != 'true'
       uses: softprops/action-gh-release@v2
       with:
         tag_name: v${{ steps.version.outputs.version }}
@@ -123,6 +155,23 @@ jobs:
           ```
 
           MD5: `${{ steps.package.outputs.checksum }}`
+
+    - name: Replace existing GitHub release
+      if: steps.version.outputs.replace == 'true'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        TAG: v${{ steps.version.outputs.version }}
+        CHECKSUM: ${{ steps.package.outputs.checksum }}
+        CHANGES: ${{ steps.changelog.outputs.short }}
+        REPO: ${{ github.repository }}
+      run: |
+        # Move the tag to this commit and replace the zip in the existing release
+        git tag -f "$TAG" "$GITHUB_SHA"
+        git push -f origin "refs/tags/$TAG"
+        gh release upload "$TAG" bin/Release/net10.0/Jellyfin.Plugin.UserRatings.zip --clobber --repo "$REPO"
+        printf '## Jellyfin User Ratings %s\n\n### Changes\n%s\n\n### Installation\nAdd this repository to Jellyfin (Dashboard → Plugins → Repositories):\n```\nhttps://raw.githubusercontent.com/%s/main/manifest.json\n```\n\nMD5: `%s`\n\n_Rebuilt in place from %s._\n' \
+          "$TAG" "$CHANGES" "$REPO" "$CHECKSUM" "$GITHUB_SHA" > notes.md
+        gh release edit "$TAG" --notes-file notes.md --repo "$REPO"
 
     - name: Add version to manifest.json
       env:
@@ -157,6 +206,10 @@ jobs:
           ' manifest.json > manifest.tmp && mv manifest.tmp manifest.json
 
           git add manifest.json
+          if git diff --cached --quiet; then
+            echo "manifest.json unchanged"
+            exit 0
+          fi
           git commit -m "Release v$VERSION [skip ci]"
           if git push origin main; then
             exit 0
