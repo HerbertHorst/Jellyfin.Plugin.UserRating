@@ -9,6 +9,14 @@
     "imageUrl": "https://raw.githubusercontent.com/HerbertHorst/Jellyfin.Plugin.UserRating/main/icon.png",
     "versions": [
       {
+        "version": "2.0.1.0",
+        "changelog": "Hover panel: color the stars per user, darken the background; Show who rated what when hovering an overview card (v2.0.1); Close the ratings overview reliably when leaving it",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://github.com/HerbertHorst/Jellyfin.Plugin.UserRating/releases/download/v2.0.1/Jellyfin.Plugin.UserRatings.zip",
+        "checksum": "a3a368cde920de658bfe777386f876b7",
+        "timestamp": "2026-12-02T12:52:17Z"
+      },
+      {
         "version": "2.0.0.0",
         "changelog": "Fix overview staying open after navigation;  allow replacing a release [replace-release]; Target Jellyfin 12.4+, secure the API, drop legacy layout code; Add \"User Ratings\" button to the new Jellyfin toolbar layout",
         "targetAbi": "12.4.0.0",
