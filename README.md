@@ -139,6 +139,14 @@ works if the Jellyfin process has write access to the `jellyfin-web` folder.
 - Share detailed thoughts with optional rating notes
 
 
+## Releases
+
+Every push to `main` automatically builds the plugin and publishes a new numbered
+release (`v1.8.0`, `v1.8.1`, ...) via GitHub Actions. The new version is added to
+`manifest.json`; older versions remain listed. `MAJOR.MINOR` is taken from
+`VERSION.txt`, the patch number is counted up automatically. Changes that only touch
+documentation (`*.md`, `screenshots/`, `LICENSE`) do not create a release.
+
 ## License
 
 MIT License - see [LICENSE](LICENSE) file for details.
