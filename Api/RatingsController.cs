@@ -220,18 +220,5 @@ namespace Jellyfin.Plugin.UserRatings.Api
                 })
             });
         }
-
-        /// <summary>
-        /// Plugin settings needed by the web UI. The regular plugin configuration
-        /// endpoint is admin-only, so normal users could not read them.
-        /// </summary>
-        [HttpGet("Config")]
-        public ActionResult GetClientConfig()
-        {
-            return Ok(new
-            {
-                recentlyRatedItemsCount = Plugin.Instance?.Configuration.RecentlyRatedItemsCount ?? 10
-            });
-        }
     }
 }

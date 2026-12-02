@@ -188,6 +188,16 @@ jobs:
           git fetch origin main
           git checkout -f -B main origin/main
 
+          # Drop versions whose download no longer exists (their GitHub release was
+          # deleted). Only an explicit 404 removes an entry, never a network error.
+          for url in $(jq -r '.[0].versions[].sourceUrl' manifest.json); do
+            code=$(curl -s -o /dev/null -L --max-time 30 -w '%{http_code}' "$url" || echo 000)
+            if [ "$code" = "404" ]; then
+              echo "Removing manifest entry with dead download: $url"
+              jq --arg u "$url" '.[0].versions |= map(select(.sourceUrl != $u))' manifest.json > manifest.tmp && mv manifest.tmp manifest.json
+            fi
+          done
+
           TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
           jq --arg v "$VERSION.0" --arg cs "$CHECKSUM" --arg cl "$CHANGELOG" --arg ts "$TIMESTAMP" --arg repo "$REPO" --arg tag "v$VERSION" '
             .[0].owner = ($repo | split("/")[0])

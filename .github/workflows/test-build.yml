@@ -1,0 +1,143 @@
+name: Test Build
+
+# Builds a TEST version of the plugin for every pull request, so a change can be
+# installed and tried in Jellyfin BEFORE it is merged and released.
+#
+# Nothing is added to the Releases page and the normal manifest.json on main is
+# not touched. The test build goes to the separate branch "test-builds", which
+# holds its own manifest.json plus the zip files. In Jellyfin, add this second
+# repository once (Dashboard -> Plugins -> Repositories):
+#
+#   https://raw.githubusercontent.com/<owner>/<repo>/test-builds/manifest.json
+#
+# Version numbers: a test build is "<latest release>.<run number>", e.g.
+# 2.0.1.57. That is newer than the installed release 2.0.1.0 (so Jellyfin loads
+# it) and older than the next release 2.0.2.0 / 2.1.0.0 (so the real release
+# replaces it again as a normal update).
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'manifest.json'
+      - '**.md'
+      - 'screenshots/**'
+      - 'LICENSE'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: test-build
+  cancel-in-progress: false
+
+jobs:
+  test-build:
+    # Pull requests from forks get a read-only token and cannot publish
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Determine test version
+      id: version
+      env:
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+        HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        BRANCH: ${{ github.head_ref || github.ref_name }}
+      run: |
+        git fetch --tags --force
+        LATEST_TAG=$(git tag -l 'v*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1)
+        if [ -z "$LATEST_TAG" ]; then
+          LATEST_TAG=v0.0.0
+        fi
+        VERSION="${LATEST_TAG#v}.${GITHUB_RUN_NUMBER}"
+        if [ -n "$PR_NUMBER" ]; then
+          SOURCE="PR #$PR_NUMBER"
+        else
+          SOURCE="branch $BRANCH"
+        fi
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        echo "source=$SOURCE" >> "$GITHUB_OUTPUT"
+        echo "short_sha=${HEAD_SHA:0:7}" >> "$GITHUB_OUTPUT"
+        echo "Test version: $VERSION ($SOURCE, ${HEAD_SHA:0:7})"
+
+    - name: Setup .NET
+      uses: actions/setup-dotnet@v4
+      with:
+        dotnet-version: '10.0.x'
+
+    - name: Set version in .csproj
+      run: |
+        VERSION=${{ steps.version.outputs.version }}
+        sed -i "s/<AssemblyVersion>.*<\/AssemblyVersion>/<AssemblyVersion>$VERSION<\/AssemblyVersion>/" Jellyfin.Plugin.UserRatings.csproj
+        sed -i "s/<FileVersion>.*<\/FileVersion>/<FileVersion>$VERSION<\/FileVersion>/" Jellyfin.Plugin.UserRatings.csproj
+
+    - name: Build
+      run: |
+        dotnet restore
+        dotnet build -c Release --no-restore
+
+    - name: Create ZIP
+      id: package
+      run: |
+        ZIP="Jellyfin.Plugin.UserRatings-test-${{ steps.version.outputs.version }}.zip"
+        (cd bin/Release/net10.0 && zip -j "$GITHUB_WORKSPACE/$ZIP" Jellyfin.Plugin.UserRatings.dll)
+        echo "zip=$ZIP" >> "$GITHUB_OUTPUT"
+
+    - name: Publish to the test-builds branch
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+        SOURCE: ${{ steps.version.outputs.source }}
+        SHORT_SHA: ${{ steps.version.outputs.short_sha }}
+        ZIP: ${{ steps.package.outputs.zip }}
+        REPO: ${{ github.repository }}
+      run: bash .github/scripts/publish-test-build.sh
+
+    - name: Summary
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+        REPO: ${{ github.repository }}
+      run: |
+        {
+          echo "## Test build $VERSION"
+          echo
+          echo "1. In Jellyfin add this repository once (Dashboard → Plugins → Repositories):"
+          echo "   \`https://raw.githubusercontent.com/$REPO/test-builds/manifest.json\`"
+          echo "2. Catalog → User Ratings → choose version **$VERSION** → Install"
+          echo "3. Restart Jellyfin, then reload the browser (Ctrl+F5)"
+          echo
+          echo "The raw.githubusercontent.com cache can take up to 5 minutes to show the new version."
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Comment on the pull request
+      if: github.event_name == 'pull_request'
+      continue-on-error: true
+      env:
+        GH_TOKEN: ${{ github.token }}
+        VERSION: ${{ steps.version.outputs.version }}
+        SHORT_SHA: ${{ steps.version.outputs.short_sha }}
+        REPO: ${{ github.repository }}
+        PR_NUMBER: ${{ github.event.pull_request.number }}
+      run: |
+        {
+          echo "### 🧪 Test build \`$VERSION\` (commit $SHORT_SHA)"
+          echo
+          echo "Install it in Jellyfin without merging:"
+          echo
+          echo "1. Add this repository once (Dashboard → Plugins → Repositories):"
+          echo "   \`https://raw.githubusercontent.com/$REPO/test-builds/manifest.json\`"
+          echo "2. Catalog → **User Ratings** → version **$VERSION** → Install"
+          echo "3. Restart Jellyfin, then reload the browser (Ctrl+F5)"
+          echo
+          echo "It can take up to 5 minutes until the new version shows up. This is not a release: nothing was added to the Releases page."
+        } > comment.md
+        gh pr comment "$PR_NUMBER" --repo "$REPO" --edit-last --body-file comment.md \
+          || gh pr comment "$PR_NUMBER" --repo "$REPO" --body-file comment.md

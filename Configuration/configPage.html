@@ -5,7 +5,7 @@
     <title>User Ratings</title>
 </head>
 <body>
-    <div id="UserRatingsConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+    <div id="UserRatingsConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-button">
         <div data-role="content">
             <div class="content-primary">
                 <form id="UserRatingsConfigForm">
@@ -15,16 +15,9 @@
                         Allow users to rate movies, TV shows, episodes, and music. Ratings and reviews are visible to all users on the server via the web interface.
                     </div>
 
-                    <div class="inputContainer">
-                        <label class="inputLabel" for="recentlyRatedCount">Recently Rated Items Count</label>
-                        <input type="number" id="recentlyRatedCount" is="emby-input" min="5" max="50" step="1" class="emby-input" />
-                        <div class="fieldDescription">Number of items to display in each "Recently Rated" section (Movies, Shows, Episodes). Default is 10.</div>
-                    </div>
-
-                    <div style="margin-top: 1em;">
-                        <button type="submit" is="emby-button" class="raised button-submit block">
-                            <span>Save</span>
-                        </button>
+                    <div class="fieldDescription" style="margin-bottom: 2em;">
+                        Users find all ratings under <b>User Ratings</b> in the top bar (on phones: in the side menu).
+                        There is nothing to configure.
                     </div>
 
                     <div style="margin-top: 2em; padding-top: 2em; border-top: 1px solid rgba(255, 255, 255, 0.1);">
@@ -43,34 +36,6 @@
         </div>
 
         <script type="text/javascript">
-            var UserRatingsConfig = {
-                pluginUniqueId: "b8c5d3e7-4f6a-8b9c-1d2e-3f4a5b6c7d8e"
-            };
-
-            document.getElementById('UserRatingsConfigPage').addEventListener('pageshow', function () {
-                Dashboard.showLoadingMsg();
-                
-                ApiClient.getPluginConfiguration(UserRatingsConfig.pluginUniqueId).then(function (config) {
-                    document.getElementById('recentlyRatedCount').value = config.RecentlyRatedItemsCount || 10;
-                    Dashboard.hideLoadingMsg();
-                });
-            });
-
-            document.getElementById('UserRatingsConfigForm').addEventListener('submit', function (e) {
-                e.preventDefault();
-                Dashboard.showLoadingMsg();
-                
-                ApiClient.getPluginConfiguration(UserRatingsConfig.pluginUniqueId).then(function (config) {
-                    config.RecentlyRatedItemsCount = parseInt(document.getElementById('recentlyRatedCount').value) || 10;
-                    
-                    ApiClient.updatePluginConfiguration(UserRatingsConfig.pluginUniqueId, config).then(function () {
-                        Dashboard.processPluginConfigurationUpdateResult();
-                    });
-                });
-                
-                return false;
-            });
-
             document.getElementById('btnDeleteAllRatings').addEventListener('click', function () {
                 var resultDiv = document.getElementById('deleteResult');
                 resultDiv.style.display = 'none';

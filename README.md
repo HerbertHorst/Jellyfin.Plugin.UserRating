@@ -20,8 +20,8 @@ A social rating system for Jellyfin that lets users rate movies, TV shows, and e
 ### Rating Items
 <img src="screenshots/browser.png" alt="Rating Interface" width="800">
 
-### Viewer Ratings Page
-<img src="screenshots/view user ratings.png" alt="Viewer Ratings Page" width="800">
+### Ratings Overview
+<img src="screenshots/view user ratings.png" alt="Ratings Overview" width="800">
 
 ### Mobile Support
 <img src="screenshots/mobile_app.png" alt="Mobile Interface" width="400">
@@ -36,13 +36,12 @@ A social rating system for Jellyfin that lets users rate movies, TV shows, and e
 - 🧑‍🤝‍🧑 Hover a card in the ratings overview to see who gave how many stars — every user has a star in their own color (on touch devices: tap the star badge)
 - 💬 Optional notes/comments with ratings
 - 📺 Works on movies, TV shows, and episodes
-- 🎬 **Viewer Ratings Page** - Dedicated browsing interface with:
-  - 📋 Recently Rated sections (Movies, Shows, Episodes)
-  - 🔢 Paginated "All Rated Items" view (24 items per page)
-  - 🔄 8 sorting options: Rating (High/Low), Title (A-Z/Z-A), Recently/Oldest Rated, Most/Least Ratings
-  - ⚙️ Configurable limit for recently rated items (5-50)
-  - 🖼️ Native Jellyfin card styling with clickable navigation
-  - 📺 Smart thumbnails (episodes show series posters)
+- 🎬 **Ratings overview page** - one grid with everything that was rated:
+  - 🖼️ Cards exactly as large as in Jellyfin's own library grid
+  - 🔎 Filter: All / Movies / Shows / Episodes
+  - 🔄 Sorting: Recently/Oldest Rated, Title (A-Z/Z-A), Rating (High/Low), Most/Least Ratings
+  - 💾 Remembers the chosen filter and sorting
+  - 📺 Episodes show the series poster with "S1:E2 - Episode name"
 - 🌐 Web interface support (desktop & mobile browsers)
 
 ## Installation
@@ -99,18 +98,19 @@ works if the Jellyfin process has write access to the `jellyfin-web` folder.
 6. Click **Save Rating**
 7. See **all ratings** from other users below your rating!
 
-### Browsing Ratings (Viewer Ratings Page)
+### Browsing Ratings (overview page)
 
 1. Click **User Ratings** in the top bar (next to *Favorites*).
    On phones/small windows open the side menu (☰) and tap **User Ratings**.
-2. Browse **Recently Rated** sections for Movies, Shows, and Episodes
-3. Scroll to **All Rated Items** for the complete paginated list
-4. Use the **dropdown menu** to sort by:
-   - Rating: High to Low / Low to High
-   - Title: A-Z / Z-A
+2. All rated items are shown in one grid, most recently rated first
+3. Use the **filter buttons** to show only Movies, Shows or Episodes
+4. Use **Sort by** to sort by:
    - Recently Rated / Oldest Rated
+   - Title: A-Z / Z-A
+   - Rating: High to Low / Low to High
    - Most Ratings / Least Ratings
-5. Click any card to open that item. Use the back button or `Esc` to close the overview.
+5. Hover a card to see who gave how many stars (on touch devices: tap the star badge)
+6. Click a card to open that item. Use the back button or `Esc` to leave the overview.
 
 ### Rating Features
 
@@ -122,25 +122,19 @@ works if the Jellyfin process has write access to the `jellyfin-web` folder.
 
 ## Configuration
 
-**Dashboard** → **Plugins** → **User Ratings**
-
-### Available Settings
-
-- **Recently Rated Items Count** (5-50, default: 10)
-  - Controls how many items appear in each "Recently Rated" section (Movies, Shows, Episodes)
-  - The "All Rated Items" section remains paginated at 24 items per page
-
+There is nothing to configure. **Dashboard** → **Plugins** → **User Ratings** only offers
+the administrator a button to delete all ratings.
 
 ## Use Cases
 
 **Family Server**
-- Browse the Viewer Ratings page to see what family members are watching and enjoying
+- Browse the ratings overview to see what family members are watching and enjoying
 - Check ratings before picking your next movie night selection
-- See trending content based on recent ratings
+- See what was rated most recently
 
 **Friend Group**
-- Discover highly-rated content through the sorted "All Rated Items" view
-- Track what everyone's been watching in the Recently Rated sections
+- Discover highly-rated content by sorting the overview by rating
+- Track what everyone's been watching (overview sorted by Recently Rated)
 - Compare opinions: "Dad rated Breaking Bad 5 stars, Mom gave it 3 stars"
 - Share detailed thoughts with optional rating notes
 
@@ -148,10 +142,33 @@ works if the Jellyfin process has write access to the `jellyfin-web` folder.
 ## Releases
 
 Every push to `main` automatically builds the plugin and publishes a new numbered
-release (`v1.8.0`, `v1.8.1`, ...) via GitHub Actions. The new version is added to
+release (`v2.1.0`, `v2.1.1`, ...) via GitHub Actions. The new version is added to
 `manifest.json`; older versions remain listed. `MAJOR.MINOR` is taken from
 `VERSION.txt`, the patch number is counted up automatically. Changes that only touch
 documentation (`*.md`, `screenshots/`, `LICENSE`) do not create a release.
+
+If you delete a release on GitHub, its entry is removed from `manifest.json`
+automatically with the next release (entries whose download no longer exists are dropped).
+
+## Test builds (trying a change before it is released)
+
+Every pull request is built as a **test build**. Test builds do not appear on the
+Releases page and are not in the normal `manifest.json`; they live on the separate
+`test-builds` branch.
+
+1. Add this second repository to Jellyfin once (**Dashboard** → **Plugins** → **Repositories**):
+   ```
+   https://raw.githubusercontent.com/HerbertHorst/Jellyfin.Plugin.UserRating/test-builds/manifest.json
+   ```
+2. Open the pull request: a comment tells you the test version, e.g. `2.0.1.57`
+   (`<latest release>.<build number>`)
+3. **Catalog** → **User Ratings** → choose that version → **Install**, restart Jellyfin, reload the browser (`Ctrl+F5`)
+4. When the pull request is merged, the real release (e.g. `2.1.0`) has a higher
+   version number and replaces the test build as a normal update.
+
+To go back to a release without merging, uninstall the test version under **My Plugins**
+and install the release again. If you do not want test builds to be installed by
+Jellyfin's automatic plugin updates, remove the test repository again after testing.
 
 ## License
 
