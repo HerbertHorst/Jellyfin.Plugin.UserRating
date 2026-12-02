@@ -1,0 +1,29 @@
+[
+  {
+    "guid": "b8c5d3e7-4f6a-8b9c-1d2e-3f4a5b6c7d8e",
+    "name": "User Ratings",
+    "description": "TEST BUILDS of the User Ratings plugin (built from open pull requests). For trying out changes before they are released.",
+    "overview": "Test builds of User Ratings - not for normal use",
+    "owner": "HerbertHorst",
+    "category": "General",
+    "imageUrl": "https://raw.githubusercontent.com/HerbertHorst/Jellyfin.Plugin.UserRating/main/icon.png",
+    "versions": [
+      {
+        "version": "2.0.1.2",
+        "changelog": "TEST BUILD of PR #5 (commit b07fdf3) - not a release",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://raw.githubusercontent.com/HerbertHorst/Jellyfin.Plugin.UserRating/test-builds/Jellyfin.Plugin.UserRatings-test-2.0.1.2.zip",
+        "checksum": "6b95d5de31211432721c1c148f165a5a",
+        "timestamp": "2026-12-02T13:19:02Z"
+      },
+      {
+        "version": "2.0.1.1",
+        "changelog": "TEST BUILD of PR #5 (commit c789d51) - not a release",
+        "targetAbi": "12.4.0.0",
+        "sourceUrl": "https://raw.githubusercontent.com/HerbertHorst/Jellyfin.Plugin.UserRating/test-builds/Jellyfin.Plugin.UserRatings-test-2.0.1.1.zip",
+        "checksum": "993e61aedd1a058fa8e3ab49efd04d3f",
+        "timestamp": "2026-12-02T13:17:03Z"
+      }
+    ]
+  }
+]
