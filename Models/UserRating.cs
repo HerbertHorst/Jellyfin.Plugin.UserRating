@@ -26,6 +26,9 @@ namespace Jellyfin.Plugin.UserRatings.Models
         public double AverageRating { get; set; }
         public int TotalRatings { get; set; }
         public DateTime LastRated { get; set; }
+
+        /// <summary>The individual ratings of this item, highest rating first.</summary>
+        public List<UserRating> Ratings { get; set; } = new();
     }
 }
 
