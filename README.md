@@ -3,11 +3,15 @@
 **Rate and review content with other users on your Jellyfin server**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Jellyfin 10.9.0+](https://img.shields.io/badge/Jellyfin-10.9%20%E2%80%93%2010.11-blue)](https://jellyfin.org/)
+[![Jellyfin 12.4+](https://img.shields.io/badge/Jellyfin-12.4%2B-blue)](https://jellyfin.org/)
 
 A social rating system for Jellyfin that lets users rate movies, TV shows, and episodes, then browse and discover what other users on the server think through a dedicated ratings viewer with smart filtering and sorting.
 
-> **Note:** Currently supports **web UI only**. 
+> **Requires Jellyfin 12.4 or newer** and its default (modern) web layout.
+> For older Jellyfin versions or the legacy layout use the
+> [original plugin](https://github.com/aG00Dtime/Jellyfin.Plugin.UserRating).
+>
+> Works in the **web client only** (browsers, Jellyfin Media Player, Android mobile app).
 
 ---
 
@@ -96,7 +100,8 @@ works if the Jellyfin process has write access to the `jellyfin-web` folder.
 
 ### Browsing Ratings (Viewer Ratings Page)
 
-1. Go to **Dashboard** → **Plugins** → **User Ratings** → **View Ratings** tab
+1. Click **User Ratings** in the top bar (next to *Favorites*).
+   On phones/small windows open the side menu (☰) and tap **User Ratings**.
 2. Browse **Recently Rated** sections for Movies, Shows, and Episodes
 3. Scroll to **All Rated Items** for the complete paginated list
 4. Use the **dropdown menu** to sort by:
@@ -104,7 +109,7 @@ works if the Jellyfin process has write access to the `jellyfin-web` folder.
    - Title: A-Z / Z-A
    - Recently Rated / Oldest Rated
    - Most Ratings / Least Ratings
-5. Click any card to navigate to that item's detail page
+5. Click any card to open that item. Use the back button or `Esc` to close the overview.
 
 ### Rating Features
 
@@ -116,7 +121,7 @@ works if the Jellyfin process has write access to the `jellyfin-web` folder.
 
 ## Configuration
 
-**Dashboard** → **Plugins** → **User Ratings** → **Settings**
+**Dashboard** → **Plugins** → **User Ratings**
 
 ### Available Settings
 

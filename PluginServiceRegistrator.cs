@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.UserRatings.Data;
 using Jellyfin.Plugin.UserRatings.Web;
 using MediaBrowser.Controller;
 using MediaBrowser.Controller.Plugins;
@@ -9,6 +10,7 @@ namespace Jellyfin.Plugin.UserRatings
     {
         public void RegisterServices(IServiceCollection serviceCollection, IServerApplicationHost applicationHost)
         {
+            serviceCollection.AddSingleton<RatingRepository>();
             serviceCollection.AddHostedService<ScriptInjectionService>();
         }
     }
