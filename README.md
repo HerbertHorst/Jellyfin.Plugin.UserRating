@@ -3,7 +3,7 @@
 **Rate and review content with other users on your Jellyfin server**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
-[![Jellyfin 10.9.0+](https://img.shields.io/badge/Jellyfin-10.9.0%2B-blue)](https://jellyfin.org/)
+[![Jellyfin 10.9.0+](https://img.shields.io/badge/Jellyfin-10.9%20%E2%80%93%2010.11-blue)](https://jellyfin.org/)
 
 A social rating system for Jellyfin that lets users rate movies, TV shows, and episodes, then browse and discover what other users on the server think through a dedicated ratings viewer with smart filtering and sorting.
 
@@ -42,17 +42,45 @@ A social rating system for Jellyfin that lets users rate movies, TV shows, and e
 
 ## Installation
 
-1. Open **Jellyfin Dashboard** → **Plugins** → **Repositories**
-2. Add repository URL:
-   ```
-   https://raw.githubusercontent.com/aG00Dtime/Jellyfin.Plugin.UserRating/main/manifest.json
-   ```
-3. Go to **Catalog**, find **User Ratings**, and install
-4. Restart Jellyfin
+### 1. Install "File Transformation" (recommended, required for Docker)
 
-## Setup
+The ratings UI is a script that has to be loaded by the Jellyfin web client (`index.html`).
+In Docker and most packaged installs the Jellyfin user is **not allowed to write** `index.html`,
+so the UI silently never shows up. The [File Transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation)
+plugin solves this by patching `index.html` in memory while it is served (also survives Jellyfin updates).
 
-**No setup required!** After installing and restarting Jellyfin, the ratings UI will automatically appear on item detail pages when accessing Jellyfin through a web browser.
+1. **Dashboard** → **Plugins** → **Repositories** → **+**
+2. Add `https://www.iamparadox.dev/jellyfin/plugins/manifest.json`
+3. **Catalog** → install **File Transformation**
+
+Without File Transformation the plugin falls back to writing `index.html` directly, which only
+works if the Jellyfin process has write access to the `jellyfin-web` folder.
+
+### 2. Install User Ratings
+
+1. **Dashboard** → **Plugins** → **Repositories** → **+**
+2. Add this repository URL:
+   ```
+   https://raw.githubusercontent.com/HerbertHorst/Jellyfin.Plugin.UserRating/main/manifest.json
+   ```
+3. **Catalog** → install **User Ratings**
+   (if you previously used a different repository for this plugin, remove that repository
+   and uninstall the old version first)
+4. **Restart Jellyfin** (a full restart, not just "reload")
+5. In the browser, do a hard refresh (`Ctrl+F5` / `Cmd+Shift+R`) or clear the site data,
+   otherwise the cached `index.html` without the script is used
+
+### Troubleshooting
+
+- **Server log** (Dashboard → Logs), search for `[UserRatings]`:
+  - `Script is injected via the File Transformation plugin` → everything fine
+  - `Cannot write .../index.html` → install File Transformation (see above) and restart
+- **Browser**: open the developer console (`F12`) on an item page; you should see
+  `[UserRatings] Loading plugin...`. If not, the script is not being loaded
+  (check the page source for `plugin="UserRatings"`).
+- Only the **web client** is supported (browsers, and apps that embed the web client such as
+  Jellyfin Media Player / the Android mobile app). Native clients (Android TV, Swiftfin,
+  Infuse, Kodi, ...) do not load web plugins.
 
 ## Usage
 
