@@ -1,6 +1,13 @@
 (function() {
     'use strict';
 
+    // The script can end up in index.html twice (old file patch + File Transformation).
+    if (window.__userRatingsLoaded) {
+        console.log('[UserRatings] Already loaded, skipping');
+        return;
+    }
+    window.__userRatingsLoaded = true;
+
     console.log('[UserRatings] Loading plugin...');
 
     // CSS for inline ratings UI

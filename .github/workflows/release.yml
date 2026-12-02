@@ -1,114 +1,168 @@
 name: Build and Release
 
+# Every push to main builds the plugin and publishes a new, numbered release
+# (e.g. v1.8.0, v1.8.1, v1.8.2, ...). The new version is added to manifest.json,
+# older versions stay listed there so they can still be installed.
+#
+# Version scheme: MAJOR.MINOR comes from VERSION.txt, the PATCH number is
+# counted up automatically. Change VERSION.txt (e.g. to 1.9) to start a new
+# series at 1.9.0.
+
 on:
   push:
-    tags:
-      - 'v*.*.*'
+    branches:
+      - main
+    paths-ignore:
+      - 'manifest.json'
+      - '**.md'
+      - 'screenshots/**'
+      - 'LICENSE'
+  workflow_dispatch:
 
 permissions:
   contents: write
 
+# Never run two releases at the same time (they would pick the same number)
+concurrency:
+  group: release
+  cancel-in-progress: false
+
 jobs:
-  build:
+  release:
     runs-on: ubuntu-latest
-    
+
     steps:
     - name: Checkout code
       uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Determine next version
+      id: version
+      run: |
+        BASE=$(tr -d '[:space:]' < VERSION.txt | cut -d. -f1-2)
+        if ! [[ "$BASE" =~ ^[0-9]+\.[0-9]+$ ]]; then
+          echo "VERSION.txt must contain MAJOR.MINOR (e.g. 1.8), got '$BASE'" >&2
+          exit 1
+        fi
+
+        git fetch --tags --force
+        LAST_PATCH=$(git tag -l "v${BASE}.*" | sed -E "s/^v${BASE//./\\.}\.//" | grep -E '^[0-9]+$' | sort -n | tail -1)
+        if [ -z "$LAST_PATCH" ]; then
+          NEXT_PATCH=0
+        else
+          NEXT_PATCH=$((LAST_PATCH + 1))
+        fi
+        VERSION="${BASE}.${NEXT_PATCH}"
+
+        PREV_TAG=$(git describe --tags --abbrev=0 --match 'v*' 2>/dev/null || true)
+
+        echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+        echo "prev_tag=$PREV_TAG" >> "$GITHUB_OUTPUT"
+        echo "Next version: $VERSION (previous tag: ${PREV_TAG:-none})"
 
     - name: Setup .NET
       uses: actions/setup-dotnet@v4
       with:
         dotnet-version: '8.0.x'
 
-    - name: Get version from tag
-      id: version
-      run: |
-        VERSION=${GITHUB_REF#refs/tags/v}
-        echo "version=$VERSION" >> $GITHUB_OUTPUT
-        echo "Version: $VERSION"
-
-    - name: Update .csproj version
+    - name: Set version in .csproj
       run: |
         VERSION=${{ steps.version.outputs.version }}
         sed -i "s/<AssemblyVersion>.*<\/AssemblyVersion>/<AssemblyVersion>$VERSION.0<\/AssemblyVersion>/" Jellyfin.Plugin.UserRatings.csproj
         sed -i "s/<FileVersion>.*<\/FileVersion>/<FileVersion>$VERSION.0<\/FileVersion>/" Jellyfin.Plugin.UserRatings.csproj
 
-    - name: Restore dependencies
-      run: dotnet restore
-
     - name: Build
-      run: dotnet build -c Release --no-restore
+      run: |
+        dotnet restore
+        dotnet build -c Release --no-restore
 
-    - name: Create ZIP
+    - name: Create ZIP and checksum
+      id: package
       run: |
         cd bin/Release/net8.0
         zip -j Jellyfin.Plugin.UserRatings.zip Jellyfin.Plugin.UserRatings.dll
-        cd ../../..
-
-    - name: Calculate checksum
-      id: checksum
-      run: |
-        CHECKSUM=$(md5sum bin/Release/net8.0/Jellyfin.Plugin.UserRatings.zip | awk '{print $1}')
-        echo "checksum=$CHECKSUM" >> $GITHUB_OUTPUT
+        CHECKSUM=$(md5sum Jellyfin.Plugin.UserRatings.zip | awk '{print $1}')
+        echo "checksum=$CHECKSUM" >> "$GITHUB_OUTPUT"
         echo "Checksum: $CHECKSUM"
 
-    - name: Update manifest.json
+    - name: Build changelog
+      id: changelog
       run: |
-        VERSION=${{ steps.version.outputs.version }}
-        CHECKSUM=${{ steps.checksum.outputs.checksum }}
-        TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
-        
-        # Update manifest with new version
-        cat > manifest.json << EOF
-        [
-          {
-            "guid": "b8c5d3e7-4f6a-8b9c-1d2e-3f4a5b6c7d8e",
-            "name": "User Ratings",
-            "description": "Allow users to rate and review movies, TV shows, and music. See what other users on your server think!",
-            "overview": "Social rating system for Jellyfin - rate content and see ratings from other users on your server",
-            "owner": "davidhenry",
-            "category": "General",
-            "imageUrl": "https://raw.githubusercontent.com/${{ github.repository }}/main/icon.png",
-            "versions": [
-              {
-                "version": "$VERSION.0",
-                "changelog": "Release $VERSION",
-                "targetAbi": "10.9.0.0",
-                "sourceUrl": "https://github.com/${{ github.repository }}/releases/download/v$VERSION/Jellyfin.Plugin.UserRatings.zip",
-                "checksum": "$CHECKSUM",
-                "timestamp": "$TIMESTAMP"
-              }
-            ]
-          }
-        ]
-        EOF
+        PREV_TAG=${{ steps.version.outputs.prev_tag }}
+        if [ -n "$PREV_TAG" ]; then
+          RANGE="$PREV_TAG..HEAD"
+        else
+          RANGE="HEAD~10..HEAD"
+        fi
+        git log --no-merges --pretty=format:'- %s' $RANGE -- . ':(exclude)manifest.json' > changelog.md || true
+        [ -s changelog.md ] || echo "- Release ${{ steps.version.outputs.version }}" > changelog.md
+        cat changelog.md
+        # One line version for manifest.json (shown in the Jellyfin catalog)
+        SHORT=$(head -5 changelog.md | sed 's/^- //' | paste -sd ';' - | sed 's/;/; /g')
+        echo "short=$SHORT" >> "$GITHUB_OUTPUT"
 
-    - name: Commit and push version files
-      run: |
-        git config user.name "github-actions[bot]"
-        git config user.email "github-actions[bot]@users.noreply.github.com"
-        git add manifest.json Jellyfin.Plugin.UserRatings.csproj
-        git commit -m "Update manifest and csproj for version ${{ steps.version.outputs.version }}" || echo "No changes to commit"
-        git push origin HEAD:main || echo "Nothing to push"
-
-    - name: Create Release
-      uses: softprops/action-gh-release@v1
+    - name: Create GitHub release
+      uses: softprops/action-gh-release@v2
       with:
+        tag_name: v${{ steps.version.outputs.version }}
+        target_commitish: ${{ github.sha }}
+        name: v${{ steps.version.outputs.version }}
         files: bin/Release/net8.0/Jellyfin.Plugin.UserRatings.zip
+        make_latest: true
         body: |
           ## Jellyfin User Ratings v${{ steps.version.outputs.version }}
-          
+
+          ### Changes
+          ${{ steps.changelog.outputs.short }}
+
           ### Installation
-          Add this repository to Jellyfin:
+          Add this repository to Jellyfin (Dashboard → Plugins → Repositories):
           ```
           https://raw.githubusercontent.com/${{ github.repository }}/main/manifest.json
           ```
-          
-          ### Checksums
-          - MD5: ${{ steps.checksum.outputs.checksum }}
-        draft: false
-        prerelease: false
-      env:
-        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+          MD5: `${{ steps.package.outputs.checksum }}`
+
+    - name: Add version to manifest.json
+      env:
+        VERSION: ${{ steps.version.outputs.version }}
+        CHECKSUM: ${{ steps.package.outputs.checksum }}
+        CHANGELOG: ${{ steps.changelog.outputs.short }}
+        REPO: ${{ github.repository }}
+      run: |
+        git config user.name "github-actions[bot]"
+        git config user.email "github-actions[bot]@users.noreply.github.com"
+
+        # main may have moved on while we were building: update manifest on the latest main
+        for attempt in 1 2 3 4 5; do
+          git fetch origin main
+          git checkout -f -B main origin/main
+
+          TIMESTAMP=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          jq --arg v "$VERSION.0" --arg cs "$CHECKSUM" --arg cl "$CHANGELOG" --arg ts "$TIMESTAMP" --arg repo "$REPO" --arg tag "v$VERSION" '
+            .[0].owner = ($repo | split("/")[0])
+            | .[0].imageUrl = "https://raw.githubusercontent.com/\($repo)/main/icon.png"
+            | .[0].versions = (
+                [{
+                  version: $v,
+                  changelog: $cl,
+                  targetAbi: "10.9.0.0",
+                  sourceUrl: "https://github.com/\($repo)/releases/download/\($tag)/Jellyfin.Plugin.UserRatings.zip",
+                  checksum: $cs,
+                  timestamp: $ts
+                }]
+                + [.[0].versions[] | select(.version != $v)]
+              )
+          ' manifest.json > manifest.tmp && mv manifest.tmp manifest.json
+
+          git add manifest.json
+          git commit -m "Release v$VERSION [skip ci]"
+          if git push origin main; then
+            exit 0
+          fi
+          echo "Push failed (attempt $attempt), retrying..."
+          sleep $((attempt * 5))
+        done
+        echo "Could not update manifest.json" >&2
+        exit 1
