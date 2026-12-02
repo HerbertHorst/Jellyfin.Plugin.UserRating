@@ -1039,9 +1039,10 @@
     });
 
     // Function to display ratings list in the home page content area
-    async function displayRatingsList() {
+    async function displayRatingsList(targetContainer) {
         // Find or create the ratings tab content container
-        let ratingsTabContent = document.querySelector('#ratingsTab');
+        // (the new toolbar layout passes its own overlay container)
+        let ratingsTabContent = targetContainer || document.querySelector('#ratingsTab');
         
             if (!ratingsTabContent) {
                 // Find the home page - this is the main page container
@@ -1080,10 +1081,12 @@
                 homePage.parentNode.appendChild(ratingsTabContent);
             }
         
-        // Hide the home page and show ratings tab
-        const homePage = document.querySelector('[data-role="page"]:not(.hide):not(#ratingsTab)');
-        if (homePage) {
-            homePage.classList.add('hide');
+        // Hide the home page and show ratings tab (old layout only)
+        if (!targetContainer) {
+            const homePage = document.querySelector('[data-role="page"]:not(.hide):not(#ratingsTab)');
+            if (homePage) {
+                homePage.classList.add('hide');
+            }
         }
         
         ratingsTabContent.classList.remove('hide');
@@ -1499,6 +1502,115 @@
             console.error('[UserRatings] Tab injection error:', error);
         }
     }
+
+    // ------------------------------------------------------------------
+    // New Jellyfin layout (MUI toolbar with "Favorites" + library buttons):
+    // there is no tab bar any more, so add a "User Ratings" button to the
+    // toolbar that opens the overview in an overlay below the toolbar.
+    // ------------------------------------------------------------------
+    const STAR_ICON_PATH = 'M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z';
+
+    function getToolbarFavoritesLink() {
+        // react-router (hash router) renders the Favorites button as <a href="#/home?tab=1">
+        const link = document.querySelector('.MuiToolbar-root a[href="#/home?tab=1"]')
+            || document.querySelector('header a[href="#/home?tab=1"]');
+        return link && isVisible(link) ? link : null;
+    }
+
+    function setToolbarButtonActive(active) {
+        const btn = document.querySelector('[data-ratings-toolbar-button="true"]');
+        if (!btn) return;
+        btn.className = btn.className
+            .replace(active ? /Inherit/g : /Primary/g, active ? 'Primary' : 'Inherit');
+    }
+
+    function closeRatingsOverlay() {
+        const overlay = document.querySelector('#userRatingsOverlay');
+        if (overlay) {
+            overlay.remove();
+            document.documentElement.style.overflow = '';
+        }
+        setToolbarButtonActive(false);
+    }
+
+    async function openRatingsOverlay() {
+        let overlay = document.querySelector('#userRatingsOverlay');
+        if (!overlay) {
+            const appBar = document.querySelector('.MuiAppBar-root') || document.querySelector('header');
+            const top = appBar ? Math.max(0, appBar.getBoundingClientRect().bottom) : 64;
+
+            overlay = document.createElement('div');
+            overlay.id = 'userRatingsOverlay';
+            overlay.style.cssText = `position: fixed; top: ${top}px; left: 0; right: 0; bottom: 0;`
+                + ' overflow-y: auto; z-index: 1000;'
+                + ' background: var(--mui-palette-background-default, #101010);';
+            document.body.appendChild(overlay);
+            document.documentElement.style.overflow = 'hidden';
+        }
+        setToolbarButtonActive(true);
+        await displayRatingsList(overlay);
+    }
+
+    function injectToolbarButton() {
+        try {
+            const favoritesLink = getToolbarFavoritesLink();
+            if (!favoritesLink) return;
+
+            const nav = favoritesLink.parentElement;
+            if (!nav || nav.querySelector('[data-ratings-toolbar-button="true"]')) return;
+
+            // Clone the Favorites button so we get the exact same MUI styling
+            const btn = favoritesLink.cloneNode(true);
+            btn.removeAttribute('href');
+            btn.setAttribute('role', 'button');
+            btn.setAttribute('tabindex', '0');
+            btn.setAttribute('data-ratings-toolbar-button', 'true');
+            btn.style.cursor = 'pointer';
+            btn.className = btn.className.replace(/Primary/g, 'Inherit');
+
+            const startIcon = btn.querySelector('.MuiButton-startIcon');
+            const iconClass = startIcon ? startIcon.className : 'MuiButton-startIcon';
+            const svg = btn.querySelector('svg');
+            const svgClass = svg ? svg.getAttribute('class') || '' : '';
+            btn.innerHTML = `<span class="${iconClass}"><svg class="${svgClass}" focusable="false" aria-hidden="true" viewBox="0 0 24 24"><path d="${STAR_ICON_PATH}"></path></svg></span>User Ratings`;
+
+            const onActivate = (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                openRatingsOverlay().catch(err => console.error('[UserRatings] Error opening overview:', err));
+            };
+            btn.addEventListener('click', onActivate);
+            btn.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') onActivate(e);
+            });
+
+            nav.appendChild(btn);
+            console.log('[UserRatings] Added "User Ratings" button to toolbar');
+        } catch (error) {
+            console.error('[UserRatings] Toolbar button injection error:', error);
+        }
+    }
+
+    // Close the overlay when navigating anywhere (cards, toolbar links, back button)
+    window.addEventListener('hashchange', closeRatingsOverlay);
+    document.addEventListener('click', (e) => {
+        const overlay = document.querySelector('#userRatingsOverlay');
+        if (!overlay) return;
+        const link = e.target.closest && e.target.closest('a[href]');
+        // Links inside the overlay (item cards) close it via hashchange instead
+        if (link && !overlay.contains(link)) {
+            closeRatingsOverlay();
+        }
+    }, true);
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeRatingsOverlay();
+    });
+
+    injectToolbarButton();
+    setInterval(injectToolbarButton, 2000);
+    new MutationObserver(() => {
+        injectToolbarButton();
+    }).observe(document.body, { subtree: true, childList: true });
 
     // Try to inject tab on page load and navigation
     function checkAndInjectTab() {
